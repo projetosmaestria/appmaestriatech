@@ -2616,7 +2616,10 @@ class Mensagens_model extends CI_Model
         }
 
         $filtro_oculta = $this->sql_nao_oculta('m', $user_id);
-        $this->db->select('m.id, m.de_id, m.texto, m.created_at, ' . $this->campos_extras('m') . ', ' . $this->campos_anexo('m') . ', NULL AS grupo_id, NULL AS grupo_nome, NULL AS canal_id, NULL AS canal_nome, u.first_name, u.last_name, ' . $this->campo_foto('u'), false)
+        // Mensagem de robô (users.is_bot, ex.: "Bot Chamados") só conta no envelope: não gera aviso, som nem item no sino,
+        // porque o mesmo assunto já chega como notificação.
+        $campo_bot = $this->db->field_exists('is_bot', 'users') ? 'u.is_bot' : '0 AS is_bot';
+        $this->db->select('m.id, m.de_id, m.texto, m.created_at, ' . $this->campos_extras('m') . ', ' . $this->campos_anexo('m') . ', NULL AS grupo_id, NULL AS grupo_nome, NULL AS canal_id, NULL AS canal_nome, u.first_name, u.last_name, ' . $campo_bot . ', ' . $this->campo_foto('u'), false)
             ->join('users u', 'u.id = m.de_id')
             ->where('m.empresa_id', $empresa_id)
             ->where('m.para_id', $user_id)
@@ -2637,7 +2640,7 @@ class Mensagens_model extends CI_Model
         $rows = $this->db->order_by('m.id', 'DESC')->limit(200)->get('mensagem m')->result();
 
         if ($this->aceita_grupos()) {
-            $this->db->select('m.id, m.de_id, m.texto, m.created_at, ' . $this->campos_extras('m') . ', ' . $this->campos_anexo('m') . ', g.id AS grupo_id, g.nome AS grupo_nome, NULL AS canal_id, NULL AS canal_nome, u.first_name, u.last_name, ' . $this->campo_foto('u'), false)
+            $this->db->select('m.id, m.de_id, m.texto, m.created_at, ' . $this->campos_extras('m') . ', ' . $this->campos_anexo('m') . ', g.id AS grupo_id, g.nome AS grupo_nome, NULL AS canal_id, NULL AS canal_nome, u.first_name, u.last_name, ' . $campo_bot . ', ' . $this->campo_foto('u'), false)
                 ->join('mensagem_grupo_membro gm', 'gm.grupo_id = m.grupo_id AND gm.user_id = ' . $user_id . ' AND gm.saiu_em IS NULL')
                 ->join('mensagem_grupo g', 'g.id = m.grupo_id AND g.excluido_em IS NULL')
                 ->join('users u', 'u.id = m.de_id')
@@ -2656,7 +2659,7 @@ class Mensagens_model extends CI_Model
         }
 
         if ($this->aceita_canais()) {
-            $this->db->select('m.id, m.de_id, m.texto, m.created_at, ' . $this->campos_extras('m') . ', ' . $this->campos_anexo('m') . ', NULL AS grupo_id, NULL AS grupo_nome, c.id AS canal_id, c.nome AS canal_nome, u.first_name, u.last_name, ' . $this->campo_foto('u'), false)
+            $this->db->select('m.id, m.de_id, m.texto, m.created_at, ' . $this->campos_extras('m') . ', ' . $this->campos_anexo('m') . ', NULL AS grupo_id, NULL AS grupo_nome, c.id AS canal_id, c.nome AS canal_nome, u.first_name, u.last_name, ' . $campo_bot . ', ' . $this->campo_foto('u'), false)
                 ->join('mensagem_canal c', 'c.id = m.canal_id AND c.empresa_id = ' . $empresa_id . ' AND c.excluido_em IS NULL')
                 ->join('mensagem_canal_leitura cl', 'cl.canal_id = c.id AND cl.user_id = ' . $user_id, 'left')
                 ->join('users u', 'u.id = m.de_id')
@@ -2729,11 +2732,12 @@ class Mensagens_model extends CI_Model
                     'ultima' => (($grupo || $canal) ? trim($m->first_name) . ': ' : '') . $this->previa($m, 90),
                     'quando' => $this->quando($m->created_at),
                     'url' => site_url('mensagens/index/' . $chave),
+                    'bot' => !$grupo && !$canal && !empty($m->is_bot),
                 );
             }
             $resultado['remetentes'][$chave]['quantidade']++;
 
-            if ($depois_id !== null && (int) $m->id > (int) $depois_id) {
+            if ($depois_id !== null && (int) $m->id > (int) $depois_id && empty($m->is_bot)) {
                 $foi_mencionado = isset($mencoes_msg[(int) $m->id]);
                 $pode_avisar = !$cfg['silenciada'] && $cfg['modo_notif'] !== 'nenhuma'
                     && ($cfg['modo_notif'] !== 'mencoes' || $foi_mencionado);

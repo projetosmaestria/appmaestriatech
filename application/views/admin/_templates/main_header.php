@@ -184,7 +184,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
                 <li class="header modern-dropdown-header"><?php echo lang('header_you_have'); ?> <span id="notificacoes-total"><?php echo (int) $notifications_count ?></span> <?php echo lang('header_notification'); ?></li>
                 <li>
                     <ul class="menu modern-menu-list" id="notificacoes-lista">
-                        <?php foreach ($chat['remetentes'] as $remetente) { ?>
+                        <?php foreach ($chat['remetentes'] as $remetente) { if (!empty($remetente['bot'])) { continue; } /* robô: só no envelope */ ?>
                             <li class="notif-chamado is-nao-lida chat-remetente" data-de="<?php echo html_escape($remetente['chave']) ?>">
                                 <a href="<?php echo html_escape($remetente['url']) ?>">
                                     <span class="notif-chamado-icone" style="background: #00a65a;"><i class="fa fa-envelope"></i></span>
@@ -1847,7 +1847,8 @@ defined('BASEPATH') or exit('No direct script access allowed');
             chatRemetentes = remetentes.length;
             $('#notificacoes-lista .chat-remetente, #mensagens-lista-header .chat-remetente').remove();
             for (var i = remetentes.length - 1; i >= 0; i--) {
-                itemChat(remetentes[i], true).prependTo($lista);
+                // Conversa de robô (ex.: Bot Chamados) só no envelope: o sino já tem a notificação do mesmo assunto.
+                if (!remetentes[i].bot) { itemChat(remetentes[i], true).prependTo($lista); }
                 itemChat(remetentes[i], false).prependTo('#mensagens-lista-header');
             }
             chatUltimoId = Math.max(chatUltimoId, novoUltimoId);

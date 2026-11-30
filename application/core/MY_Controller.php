@@ -288,7 +288,8 @@ class Admin_Controller extends MY_Controller
                     $this->data['chat_reacao_ultimo_id'] = $this->mensagens_recursos_model->ultimo_reacao_id($chat_empresa_id, $chat_user_id);
                     $this->data['messages_count'] += $this->data['chat']['total'];
                     if ($this->data['chat_ultimo_id'] > $this->data['sino_chat_visto_id']) {
-                        $this->data['notifications_count'] += count($this->data['chat']['remetentes']);
+                        // A conversa de robô (users.is_bot) fica só no envelope: o sino já tem a notificação do mesmo assunto.
+                        $this->data['notifications_count'] += count(array_filter($this->data['chat']['remetentes'], function ($r) { return empty($r['bot']); }));
                     }
                 }
             }
