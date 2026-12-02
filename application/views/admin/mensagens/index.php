@@ -1150,8 +1150,13 @@ if ($meu_nome === '' && isset($user_login)) {
             if (c.silenciada) {
                 $nome.append(' <i class="fa fa-bell-slash-o text-muted" title="Silenciada"></i>');
             }
+            // Selos "Suporte" e "Desenvolvedor" também na lista (só em conversa direta; o servidor só manda para a equipe).
+            var $nomeGrupo = $('<span class="mensagens-contato-nome-grupo">').append($nome);
+            if (c.tipo === 'direta' && !c.is_bot) {
+                $nomeGrupo.append(selosPessoa(c));
+            }
             var $linhaTop = $('<span class="mensagens-contato-linha">')
-                .append($nome)
+                .append($nomeGrupo)
                 .append($('<small class="mensagens-contato-quando">').text(c.quando || ''));
             var $linhaBot = $('<span class="mensagens-contato-linha">').append($ultima);
             if (c.mencoes > 0) {
@@ -1178,22 +1183,26 @@ if ($meu_nome === '' && isset($user_login)) {
             );
         }
 
+        // Selos para identificar atendentes do suporte (suporte_ativo = 'S') e desenvolvedores (o servidor só manda para a equipe).
+        function selosPessoa(p) {
+            if (!p.suporte_ativo && !p.desenvolvedor) {
+                return null;
+            }
+            var $selos = $('<span class="mensagens-selos-pessoa">');
+            if (p.suporte_ativo) {
+                $selos.append($('<span class="label mensagens-selo-pessoa is-suporte">').append('<i class="fa fa-headphones"></i> ', document.createTextNode('Suporte')));
+            }
+            if (p.desenvolvedor) {
+                $selos.append($('<span class="label mensagens-selo-pessoa is-dev">').append('<i class="fa fa-code"></i> ', document.createTextNode('Desenvolvedor')));
+            }
+            return $selos;
+        }
+
         function itemPessoa(p, marcado) {
             var sub = marcado === undefined
                 ? (p.is_suporte ? 'Fale com a nossa equipe de suporte' : (p.status_texto ? p.status_texto : (p.status && statusRotulos[p.status] ? statusRotulos[p.status].rotulo : (p.ultima_id ? 'Já conversaram' : 'Começar conversa'))))
                 : (marcado ? 'Escolhida' : 'Toque para escolher');
-            // Selos para identificar atendentes do suporte (suporte_ativo = 'S') e desenvolvedores (o servidor só manda para a equipe).
-            var $linhaNome = $('<span class="mensagens-contato-linha">').append($('<strong class="mensagens-contato-nome">').text(p.nome));
-            if (p.suporte_ativo || p.desenvolvedor) {
-                var $selos = $('<span class="mensagens-selos-pessoa">');
-                if (p.suporte_ativo) {
-                    $selos.append($('<span class="label mensagens-selo-pessoa is-suporte">').append('<i class="fa fa-headphones"></i> ', document.createTextNode('Suporte')));
-                }
-                if (p.desenvolvedor) {
-                    $selos.append($('<span class="label mensagens-selo-pessoa is-dev">').append('<i class="fa fa-code"></i> ', document.createTextNode('Desenvolvedor')));
-                }
-                $linhaNome.append($selos);
-            }
+            var $linhaNome = $('<span class="mensagens-contato-linha">').append($('<strong class="mensagens-contato-nome">').text(p.nome), selosPessoa(p));
             var $botao = $('<button type="button" class="mensagens-contato">').attr('data-id', p.id)
                 .append(avatar(p, marcado === undefined), $('<span class="mensagens-contato-corpo">')
                     .append($linhaNome)
@@ -5235,6 +5244,7 @@ if ($meu_nome === '' && isset($user_login)) {
     .mensagens-contato-corpo { flex: 1; min-width: 0; }
     .mensagens-contato-linha { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
     .mensagens-contato-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: #333; }
+    .mensagens-contato-nome-grupo { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
     .mensagens-selos-pessoa { flex: 0 0 auto; display: inline-flex; gap: 4px; }
     .mensagens-selo-pessoa { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 3px; color: #fff; }
     .mensagens-selo-pessoa.is-suporte { background: #00a65a; }
