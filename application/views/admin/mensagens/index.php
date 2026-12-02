@@ -1150,14 +1150,13 @@ if ($meu_nome === '' && isset($user_login)) {
             if (c.silenciada) {
                 $nome.append(' <i class="fa fa-bell-slash-o text-muted" title="Silenciada"></i>');
             }
-            // Selos "Suporte" e "Desenvolvedor" também na lista (só em conversa direta; o servidor só manda para a equipe).
-            var $nomeGrupo = $('<span class="mensagens-contato-nome-grupo">').append($nome);
-            if (c.tipo === 'direta' && !c.is_bot) {
-                $nomeGrupo.append(selosPessoa(c));
-            }
             var $linhaTop = $('<span class="mensagens-contato-linha">')
-                .append($nomeGrupo)
+                .append($nome)
                 .append($('<small class="mensagens-contato-quando">').text(c.quando || ''));
+            // Selos "Suporte" e "Desenvolvedor" também na lista, menores e abaixo do nome para não cortá-lo
+            // (só em conversa direta; o servidor só manda para a equipe).
+            var $selos = c.tipo === 'direta' && !c.is_bot ? selosPessoa(c) : null;
+            var $linhaSelos = $selos ? $('<span class="mensagens-contato-selos">').append($selos.addClass('is-mini')) : null;
             var $linhaBot = $('<span class="mensagens-contato-linha">').append($ultima);
             if (c.mencoes > 0) {
                 $linhaBot.append($('<span class="badge mensagens-contato-mencao" title="Mencionou você">@</span>'));
@@ -1167,7 +1166,7 @@ if ($meu_nome === '' && isset($user_login)) {
             } else if (c.marcada_nao_lida) {
                 $linhaBot.append($('<span class="badge mensagens-contato-badge is-manual" title="Marcada como não lida"><i class="fa fa-circle"></i></span>'));
             }
-            var $corpo = $('<span class="mensagens-contato-corpo">').append($linhaTop, $linhaBot);
+            var $corpo = $('<span class="mensagens-contato-corpo">').append($linhaTop, $linhaSelos, $linhaBot);
             if (c.etiquetas && c.etiquetas.length) {
                 var $tags = $('<span class="mensagens-contato-tags">');
                 $.each(c.etiquetas, function(i, et) {
@@ -5244,7 +5243,9 @@ if ($meu_nome === '' && isset($user_login)) {
     .mensagens-contato-corpo { flex: 1; min-width: 0; }
     .mensagens-contato-linha { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
     .mensagens-contato-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: #333; }
-    .mensagens-contato-nome-grupo { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .mensagens-contato-selos { display: flex; margin: 1px 0 2px; }
+    .mensagens-selos-pessoa.is-mini { gap: 3px; }
+    .mensagens-selos-pessoa.is-mini .mensagens-selo-pessoa { font-size: 9px; padding: 1px 4px; line-height: 12px; }
     .mensagens-selos-pessoa { flex: 0 0 auto; display: inline-flex; gap: 4px; }
     .mensagens-selo-pessoa { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 3px; color: #fff; }
     .mensagens-selo-pessoa.is-suporte { background: #00a65a; }
