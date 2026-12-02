@@ -137,7 +137,21 @@ class Kanban_model extends CI_Model {
     }
 
 
-    public function get_tarefas($quadro = null, $coluna = null, $user = null, $unidade = [], $count_only = false)
+    /**
+     * Esconde o card cujo status atual não tem coluna no quadro (ex.: Suspenso).
+     * Sem isso, ao mudar para um status sem coluna o card ficava preso na coluna antiga (ex.: Aberto).
+     * O status 10 equivale ao 1, como em get_coluna_by_status(). Colunas sem status mostram tudo.
+     */
+    private function filtrar_status_sem_coluna($query)
+    {
+        $query->where('(col.status IS NULL OR col.status = 0 OR EXISTS (
+            SELECT 1 FROM kanban_quadro_coluna kc
+            WHERE kc.quadro = t.quadro
+              AND (kc.status = c.status_id OR (kc.status = 1 AND c.status_id = 10))
+        ))', null, false);
+    }
+
+    public function get_tarefas($quadro = null, $coluna = null, $user = null, $unidade = [], $count_only = false, $somente_visiveis = false)
     {
         if ($quadro == null) {
             return false;
@@ -171,6 +185,10 @@ class Kanban_model extends CI_Model {
         if(!empty($unidade)) {
             $unidades_clean = array_map('intval', (array)$unidade);
             $query->where_in('c.unidade_id', $unidades_clean);
+        }
+
+        if ($somente_visiveis) {
+            $this->filtrar_status_sem_coluna($query);
         }
 
         $query->order_by('t.coluna', 'asc');
@@ -281,7 +299,7 @@ class Kanban_model extends CI_Model {
         }
     }
 
-    public function get_tarefas_user($quadro = null, $coluna = null, $user = null, $unidade = [], $count_only = false)
+    public function get_tarefas_user($quadro = null, $coluna = null, $user = null, $unidade = [], $count_only = false, $somente_visiveis = false)
     {
         if ($quadro == null) {
             return false;
@@ -318,6 +336,10 @@ class Kanban_model extends CI_Model {
         if(!empty($unidade)) {
             $unidades_clean = array_map('intval', (array)$unidade);
             $query->where_in('c.unidade_id', $unidades_clean);
+        }
+
+        if ($somente_visiveis) {
+            $this->filtrar_status_sem_coluna($query);
         }
 
         $query->order_by('t.user', 'asc');

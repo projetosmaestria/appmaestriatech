@@ -153,9 +153,10 @@ class Kanban extends Admin_Controller {
                             $tarefas_user = $this->kanban_model->get_tarefas_user($quadro->id, $value['id'], @$filtro_usuarios_array[$quadro->id], $unidades_busca)->result_array();
                         }
 
-                        $value['tarefas'] = $tarefas_user;
+                        // Tela: sem os cards de status que não têm coluna no quadro (ex.: Suspenso).
+                        $value['tarefas'] = $this->kanban_model->get_tarefas_user($quadro->id, $value['id'], @$filtro_usuarios_array[$quadro->id], $unidades_busca, false, true)->result_array();
                     } else {
-                        $value['tarefas'] = $this->kanban_model->get_tarefas($quadro->id, $value['id'], null, $unidades_busca)->result_array();
+                        $value['tarefas'] = $this->kanban_model->get_tarefas($quadro->id, $value['id'], null, $unidades_busca, false, true)->result_array();
                     }
 
                     $quadros_return[$quadro->id]->colunas[$key] = $value;
