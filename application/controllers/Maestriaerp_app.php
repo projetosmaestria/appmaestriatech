@@ -22,7 +22,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * usuarios: usuários ligados a um CNPJ, para o vínculo no Cadastro de
  * colaboradores do MaestriaTech ERP (só com o token_api da habilitação).
  */
-class Saxweb_app extends CI_Controller {
+class Maestriaerp_app extends CI_Controller {
 
     const ID_PRODUTO = ID_PRODUTO_SAXWEB;
     // Consultas por IP a cada JANELA_SEGUNDOS: descoberta e banco, e empresas (que confere senha)
@@ -48,7 +48,7 @@ class Saxweb_app extends CI_Controller {
     }
 
     /**
-     * POST saxweb_app/descoberta  { "cnpj": "12.345.678/0001-90" }
+     * POST maestriaerp_app/descoberta  { "cnpj": "12.345.678/0001-90" }
      */
     public function descoberta()
     {
@@ -80,7 +80,7 @@ class Saxweb_app extends CI_Controller {
     }
 
     /**
-     * POST saxweb_app/banco  { "cnpj": "12.345.678/0001-90" }
+     * POST maestriaerp_app/banco  { "cnpj": "12.345.678/0001-90" }
      */
     public function banco()
     {
@@ -115,7 +115,7 @@ class Saxweb_app extends CI_Controller {
     }
 
     /**
-     * POST saxweb_app/empresas  { "email": "...", "password": "..." }
+     * POST maestriaerp_app/empresas  { "email": "...", "password": "..." }
      *
      * "Acesso restrito" do MaestriaTech ERP: confere o e-mail e a senha de um usuário
      * ativo da Maestria Tech (empresa 1) em um dos grupos RESTRITO_GRUPOS e devolve as
@@ -184,7 +184,7 @@ class Saxweb_app extends CI_Controller {
     }
 
     /**
-     * POST saxweb_app/login  { "email": "...", "password": "..." }
+     * POST maestriaerp_app/login  { "email": "...", "password": "..." }
      *
      * Login do MaestriaTech ERP e do aplicativo pelo usuário da MaestriaTech: confere o e-mail e
      * a senha de qualquer usuário ativo (cliente ou equipe) e devolve o id dele e os CNPJs das
@@ -284,7 +284,7 @@ class Saxweb_app extends CI_Controller {
     }
 
     /**
-     * POST saxweb_app/usuarios  { "cnpj": "...", "token": "<token_api da habilitação>" }
+     * POST maestriaerp_app/usuarios  { "cnpj": "...", "token": "<token_api da habilitação>" }
      *
      * Usuários da MaestriaTech ligados às unidades deste CNPJ (user_unidade), ativos, para
      * o Cadastro de colaboradores vincular o colaborador ao usuário (cad_vend.XKEY_USUARIO_ID).

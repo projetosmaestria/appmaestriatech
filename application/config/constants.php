@@ -90,7 +90,7 @@ defined('EXIT__AUTO_MAX')      OR define('EXIT__AUTO_MAX', 125); // highest auto
 |--------------------------------------------------------------------------
 |
 | Id do produto Maestria na tabela produtos. Usado pelo aplicativo, pela aba
-| "Dados do APP" da filial (prefixo do banco e IP) e por Saxweb_app.
+| "Dados do APP" da filial (prefixo do banco e IP) e por Maestriaerp_app.
 |
 */
 defined('ID_PRODUTO_SAXWEB')   OR define('ID_PRODUTO_SAXWEB', 3);

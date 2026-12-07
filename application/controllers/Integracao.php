@@ -354,7 +354,7 @@ class Integracao extends CI_Controller {
         return substr($cnpj, 0, 2) . '.' . substr($cnpj, 2, 3) . '.' . substr($cnpj, 5, 3) . '/' . substr($cnpj, 8, 4) . '-' . substr($cnpj, 12, 2);
     }
 
-    // Limite por IP em arquivo temporário (como no Saxweb_app). Se o arquivo não abrir, a requisição segue.
+    // Limite por IP em arquivo temporário (como no Maestriaerp_app). Se o arquivo não abrir, a requisição segue.
     private function dentro_do_limite()
     {
         $arquivo = sys_get_temp_dir() . '/integracao_' . md5($this->input->ip_address()) . '.json';
