@@ -806,20 +806,27 @@ class Unidades extends Admin_Controller {
             );
 
             if ($editando) {
+                $pode_ver_token = $this->pode_gerenciar_token_api();
                 $dados['modified'] = date('Y-m-d H:i:s');
                 $ok = $this->unidades_model->update($unidade->id, $dados);
                 if ($ok) {
-                    // URL do node e token da API por produto habilitado (aba "Dados do APP").
-                    // Prefixo do banco e IP só existem no produto SaxWeb.
+                    // Dados do APP por produto habilitado.
+                    // No produto Maestria a API é única (api.maestriatech.com.br), validando prefixo do banco e token.
+                    // Apenas administradores e desenvolvedores podem ver/alterar token_api.
                     $produtos_post = $this->input->post('produtos_app');
                     if (is_array($produtos_post)) {
                         foreach ($produtos_post as $id_produto => $campos) {
                             $update_hp = array();
-                            if (isset($campos['url_node'])) { $update_hp['url_node'] = $campos['url_node']; }
-                            if (isset($campos['token_api'])) { $update_hp['token_api'] = $campos['token_api']; }
-                            if ((int) $id_produto === ID_PRODUTO_SAXWEB) {
-                                if (isset($campos['prefixo_banco'])) { $update_hp['prefixo_banco'] = substr(trim($campos['prefixo_banco']), 0, 50); }
-                                if (isset($campos['ip_servidor'])) { $update_hp['ip_servidor'] = substr(trim($campos['ip_servidor']), 0, 45); }
+                            $eh_maestria = (int) $id_produto === ID_PRODUTO_SAXWEB;
+                            if (!$eh_maestria && isset($campos['url_node'])) {
+                                $update_hp['url_node'] = trim((string) $campos['url_node']);
+                            }
+                            if ($pode_ver_token && isset($campos['token_api'])) {
+                                $update_hp['token_api'] = trim((string) $campos['token_api']);
+                            }
+                            if ($eh_maestria) {
+                                if (isset($campos['prefixo_banco'])) { $update_hp['prefixo_banco'] = substr(trim((string) $campos['prefixo_banco']), 0, 50); }
+                                if (isset($campos['ip_servidor'])) { $update_hp['ip_servidor'] = substr(trim((string) $campos['ip_servidor']), 0, 45); }
                             }
                             if ($update_hp) {
                                 $this->db->update('habilitacoes_produto', $update_hp, array('id_cliente' => (int) $unidade->id, 'id_produto' => (int) $id_produto));
@@ -839,12 +846,18 @@ class Unidades extends Admin_Controller {
             $this->data['message'] = show_alert_error(validation_errors());
         }
 
+        $pode_ver_token = $this->pode_gerenciar_token_api();
         $produtos_app = array();
         $numeros = null;
         if ($editando) {
             $produtos_app = $this->db->select('hp.id_produto, hp.url_node, hp.token_api, hp.prefixo_banco, hp.ip_servidor, hp.status, hp.periodo_fim, p.nome')
                 ->from('habilitacoes_produto hp')->join('produtos p', 'hp.id_produto = p.id')
                 ->where('hp.id_cliente', (int) $unidade->id)->order_by('p.nome')->get()->result();
+            if (!$pode_ver_token) {
+                foreach ($produtos_app as $item_app) {
+                    $item_app->token_api = '';
+                }
+            }
             $numeros = $this->db->query("SELECT
                     (SELECT COUNT(*) FROM habilitacoes_produto hp WHERE hp.id_cliente = ? AND hp.status = 'S' AND hp.periodo_fim >= CURDATE()) AS produtos,
                     (SELECT COUNT(DISTINCT uu.user_id) FROM user_unidade uu JOIN users us ON us.id = uu.user_id AND us.active = 1 WHERE uu.unidade_id = ?) AS usuarios,
@@ -906,11 +919,107 @@ class Unidades extends Admin_Controller {
         $this->data['unidade'] = $unidade;
         $this->data['numeros'] = $numeros;
         $this->data['produtos_app'] = $produtos_app;
+        $this->data['pode_ver_token_api'] = $pode_ver_token;
         $this->data['integracoes'] = $integracoes;
         $this->data['caracteristicas'] = $this->unidades_model->get_caracteristicas()->result();
         $this->data['ufs'] = get_uf();
 
         $this->template->admin_render('admin/unidades/_form', $this->data);
+    }
+
+    /**
+     * Apenas administradores e desenvolvedores da empresa atual podem ver e gerar
+     * o token de acesso à API dentro do cadastro da unidade.
+     */
+    private function pode_gerenciar_token_api()
+    {
+        if (!$this->ion_auth->logged_in()) {
+            return false;
+        }
+        if ($this->ion_auth->is_admin()) {
+            return true;
+        }
+        $user_id = (int) $this->session->userdata('user_id');
+        $empresa_id = (int) $this->session->userdata('empresa_id');
+        if ($user_id <= 0 || $empresa_id <= 0) {
+            return false;
+        }
+        $row = $this->db->query("SELECT 1
+                FROM users_groups ug
+                JOIN `groups` g ON g.id = ug.group_id
+                WHERE ug.user_id = ? AND g.empresa_id = ?
+                  AND LOWER(TRIM(g.name)) IN ('admin', 'administrador', 'desenvolvedor')
+                LIMIT 1",
+            array($user_id, $empresa_id))->row();
+        return (bool) $row;
+    }
+
+    /**
+     * POST unidades/gerar_token_api { unidade_id, produto_id }
+     * Gera e grava um token criptograficamente seguro em habilitacoes_produto.token_api.
+     * Restrito a administradores e desenvolvedores.
+     */
+    public function gerar_token_api()
+    {
+        $this->output->set_content_type('application/json');
+        if ($this->input->method() !== 'post') {
+            $this->output->set_status_header(405)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Método não permitido.')));
+            return;
+        }
+        if (!$this->pode_gerenciar_token_api()) {
+            $this->output->set_status_header(403)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Apenas administradores e desenvolvedores podem gerar o token da API.')));
+            return;
+        }
+
+        $unidade_id = (int) $this->input->post('unidade_id');
+        $produto_id = (int) $this->input->post('produto_id');
+        $empresa_id = (int) $this->session->userdata('empresa_id');
+        if ($unidade_id <= 0 || $produto_id <= 0) {
+            $this->output->set_status_header(422)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Informe a unidade e o produto.')));
+            return;
+        }
+
+        $habilitacao = $this->db->query("SELECT hp.id, hp.status
+                FROM habilitacoes_produto hp
+                JOIN unidades u ON u.id = hp.id_cliente
+                WHERE hp.id_cliente = ? AND hp.id_produto = ? AND u.empresa_id = ?
+                ORDER BY hp.id DESC
+                LIMIT 1",
+            array($unidade_id, $produto_id, $empresa_id))->row();
+
+        if (!$habilitacao) {
+            $this->output->set_status_header(404)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Habilitação não encontrada para esta unidade.')));
+            return;
+        }
+        if ($habilitacao->status !== 'S') {
+            $this->output->set_status_header(422)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Só é possível gerar token para produtos habilitados e ativos.')));
+            return;
+        }
+
+        $bytes = false;
+        if (function_exists('random_bytes')) {
+            try { $bytes = random_bytes(24); } catch (Exception $e) { $bytes = false; }
+        }
+        if ($bytes === false && function_exists('openssl_random_pseudo_bytes')) {
+            $forte = false;
+            $tmp = openssl_random_pseudo_bytes(24, $forte);
+            if ($tmp !== false && $forte) {
+                $bytes = $tmp;
+            }
+        }
+        if ($bytes === false) {
+            $this->output->set_status_header(500)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Não foi possível gerar um token seguro neste servidor.')));
+            return;
+        }
+
+        $token = 'mt_' . bin2hex($bytes);
+        $this->db->where('id', (int) $habilitacao->id)->update('habilitacoes_produto', array(
+            'token_api' => $token,
+            'data_atualizacao' => date('Y-m-d H:i:s'),
+            'atualizado_por' => (int) $this->session->userdata('user_id') ?: null,
+        ));
+
+        $this->output->set_status_header(200)->set_output(json_encode(array('ok' => true, 'token' => $token)));
     }
 
 	public function buscar_endereco() {

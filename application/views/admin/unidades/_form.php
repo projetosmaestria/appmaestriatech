@@ -131,25 +131,52 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                 <?php if ($editando) { ?>
                     <div class="box box-primary">
                         <div class="box-header with-border">
-                            <h3 class="box-title"><span class="step-number">4</span>Dados do APP</h3>
-                            <span class="box-subtitle">Endereço do node e token da API de cada produto habilitado. No SaxWeb, também o prefixo do banco e o IP. Só produtos ativos podem ser alterados.</span>
+                            <h3 class="box-title"><span class="step-number">4</span>Dados do APP / API</h3>
+                            <span class="box-subtitle">Configuração de acesso ao ERP e à API única (https://api.maestriatech.com.br): no produto Maestria, informe o prefixo do banco e gere o token da unidade. Só produtos ativos podem ser alterados.</span>
                         </div>
                         <div class="box-body table-responsive no-padding">
-                            <?php if ($produtos_app) { ?>
+                            <?php if ($produtos_app) { $pode_token = !empty($pode_ver_token_api); ?>
                                 <table class="table lista-tabela">
-                                    <thead><tr><th>Produto</th><th>URL do node</th><th>Token da API</th><th>Prefixo do banco</th><th>IP</th></tr></thead>
+                                    <thead>
+                                        <tr>
+                                            <th>Produto</th>
+                                            <th>API</th>
+                                            <?php if ($pode_token) { ?><th>Token da API</th><?php } ?>
+                                            <th>Prefixo do banco</th>
+                                            <th>IP (opcional)</th>
+                                        </tr>
+                                    </thead>
                                     <tbody>
-                                        <?php foreach ($produtos_app as $produto) { $bloqueado = $produto->status !== 'S'; $saxweb = (int) $produto->id_produto === ID_PRODUTO_SAXWEB; ?>
+                                        <?php foreach ($produtos_app as $produto) { $bloqueado = $produto->status !== 'S'; $saxweb = (int) $produto->id_produto === ID_PRODUTO_SAXWEB; $tem_token = trim((string) $produto->token_api) !== ''; ?>
                                             <tr class="<?php echo $bloqueado ? 'is-inativo' : 'is-ativo' ?>">
                                                 <td>
                                                     <div class="lista-nome"><?php echo html_escape($produto->nome) ?></div>
                                                     <div class="lista-detalhe"><?php echo $bloqueado ? 'Desabilitado' : 'Até ' . date('d/m/Y', strtotime($produto->periodo_fim)) ?></div>
                                                 </td>
-                                                <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][url_node]" value="<?php echo html_escape($produto->url_node) ?>" class="form-control input-sm" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
-                                                <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][token_api]" value="<?php echo html_escape($produto->token_api) ?>" class="form-control input-sm" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
+                                                <td>
+                                                    <?php if ($saxweb) { ?>
+                                                        <span class="text-muted small">https://api.maestriatech.com.br</span>
+                                                        <div class="lista-detalhe">API única</div>
+                                                    <?php } else { ?>
+                                                        <input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][url_node]" value="<?php echo html_escape($produto->url_node) ?>" class="form-control input-sm" <?php echo $bloqueado ? 'disabled' : '' ?>>
+                                                    <?php } ?>
+                                                </td>
+                                                <?php if ($pode_token) { ?>
+                                                    <td style="min-width: 280px;">
+                                                        <div class="input-group input-group-sm">
+                                                            <input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][token_api]" value="<?php echo html_escape($produto->token_api) ?>" class="form-control js-token-api-input" autocomplete="off" placeholder="Clique em Gerar" <?php echo $bloqueado ? 'disabled' : '' ?>>
+                                                            <span class="input-group-btn">
+                                                                <button type="button" class="btn btn-default js-copiar-token-api" title="Copiar token" <?php echo $tem_token ? '' : 'disabled' ?>><i class="fa fa-copy"></i></button>
+                                                                <button type="button" class="btn btn-primary js-gerar-token-api" data-unidade="<?php echo (int) $unidade->id ?>" data-produto="<?php echo (int) $produto->id_produto ?>" title="<?php echo $tem_token ? 'Gerar novo token (invalida o anterior)' : 'Gerar token da API' ?>" <?php echo $bloqueado ? 'disabled' : '' ?>>
+                                                                    <i class="fa fa-key"></i> <?php echo $tem_token ? 'Regenerar' : 'Gerar' ?>
+                                                                </button>
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                <?php } ?>
                                                 <?php if ($saxweb) { ?>
                                                     <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][prefixo_banco]" value="<?php echo html_escape($produto->prefixo_banco) ?>" class="form-control input-sm" maxlength="50" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
-                                                    <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][ip_servidor]" value="<?php echo html_escape($produto->ip_servidor) ?>" class="form-control input-sm" maxlength="45" placeholder="0.0.0.0" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
+                                                    <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][ip_servidor]" value="<?php echo html_escape($produto->ip_servidor) ?>" class="form-control input-sm" maxlength="45" placeholder="127.0.0.1" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
                                                 <?php } else { ?>
                                                     <td class="text-muted">—</td>
                                                     <td class="text-muted">—</td>
@@ -241,10 +268,118 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                     if (item.cidade_nome) { $('#cidade').val(item.cidade_nome); }
                     if (item.uf) { $('#uf').val(item.uf); }
                     $('#cep-status').text('');
-                    atualizar();
+                    // Geração e cópia do token da API na aba Dados do APP / API (somente admin e desenvolvedor).
+        form.on('click', '.js-gerar-token-api', function() {
+            var btn = $(this);
+            var grupo = btn.closest('.input-group');
+            var input = grupo.find('.js-token-api-input');
+            var btnCopiar = grupo.find('.js-copiar-token-api');
+            if ($.trim(input.val()) !== '' && !window.confirm('Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) {
+                return;
+            }
+            var textoOriginal = btn.html();
+            btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i>');
+            $.post('<?php echo base_url('unidades/gerar_token_api') ?>', {
+                unidade_id: btn.data('unidade'),
+                produto_id: btn.data('produto')
+            }, null, 'json')
+                .done(function(res) {
+                    if (res && res.ok && res.token) {
+                        input.val(res.token);
+                        btnCopiar.prop('disabled', false);
+                        btn.html('<i class="fa fa-key"></i> Regenerar').attr('title', 'Gerar novo token (invalida o anterior)');
+                    } else {
+                        alert((res && res.mensagem) || 'Não foi possível gerar o token.');
+                        btn.html(textoOriginal);
+                    }
+                })
+                .fail(function(xhr) {
+                    var msg = 'Não foi possível gerar o token.';
+                    if (xhr && xhr.responseJSON && xhr.responseJSON.mensagem) { msg = xhr.responseJSON.mensagem; }
+                    alert(msg);
+                    btn.html(textoOriginal);
+                })
+                .always(function() {
+                    btn.prop('disabled', false);
+                });
+        });
+
+        form.on('click', '.js-copiar-token-api', function() {
+            var btn = $(this);
+            var valor = $.trim(btn.closest('.input-group').find('.js-token-api-input').val());
+            if (!valor) { return; }
+            var confirmar = function() {
+                var html = btn.html();
+                btn.html('<i class="fa fa-check text-green"></i>');
+                setTimeout(function() { btn.html(html); }, 1500);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(valor).then(confirmar);
+            } else {
+                var el = btn.closest('.input-group').find('.js-token-api-input')[0];
+                el.select();
+                try { document.execCommand('copy'); confirmar(); } catch (e) {}
+            }
+        });
+
+        atualizar();
                     $('#numero').focus();
                 })
                 .fail(function() { $('#cep-status').text('Não foi possível buscar o CEP; preencha o endereço.'); });
+        });
+
+        // Geração e cópia do token da API na aba Dados do APP / API (somente admin e desenvolvedor).
+        form.on('click', '.js-gerar-token-api', function() {
+            var btn = $(this);
+            var grupo = btn.closest('.input-group');
+            var input = grupo.find('.js-token-api-input');
+            var btnCopiar = grupo.find('.js-copiar-token-api');
+            if ($.trim(input.val()) !== '' && !window.confirm('Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) {
+                return;
+            }
+            var textoOriginal = btn.html();
+            btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i>');
+            $.post('<?php echo base_url('unidades/gerar_token_api') ?>', {
+                unidade_id: btn.data('unidade'),
+                produto_id: btn.data('produto')
+            }, null, 'json')
+                .done(function(res) {
+                    if (res && res.ok && res.token) {
+                        input.val(res.token);
+                        btnCopiar.prop('disabled', false);
+                        btn.html('<i class="fa fa-key"></i> Regenerar').attr('title', 'Gerar novo token (invalida o anterior)');
+                    } else {
+                        alert((res && res.mensagem) || 'Não foi possível gerar o token.');
+                        btn.html(textoOriginal);
+                    }
+                })
+                .fail(function(xhr) {
+                    var msg = 'Não foi possível gerar o token.';
+                    if (xhr && xhr.responseJSON && xhr.responseJSON.mensagem) { msg = xhr.responseJSON.mensagem; }
+                    alert(msg);
+                    btn.html(textoOriginal);
+                })
+                .always(function() {
+                    btn.prop('disabled', false);
+                });
+        });
+
+        form.on('click', '.js-copiar-token-api', function() {
+            var btn = $(this);
+            var valor = $.trim(btn.closest('.input-group').find('.js-token-api-input').val());
+            if (!valor) { return; }
+            var confirmar = function() {
+                var html = btn.html();
+                btn.html('<i class="fa fa-check text-green"></i>');
+                setTimeout(function() { btn.html(html); }, 1500);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(valor).then(confirmar);
+            } else {
+                var el = btn.closest('.input-group').find('.js-token-api-input')[0];
+                el.select();
+                try { document.execCommand('copy'); confirmar(); } catch (e) {}
+            }
         });
 
         atualizar();

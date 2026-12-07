@@ -25,6 +25,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 class Maestriaerp_app extends CI_Controller {
 
     const ID_PRODUTO = ID_PRODUTO_SAXWEB;
+    const URL_API_PADRAO = 'https://api.maestriatech.com.br';
+    const IP_BANCO_PADRAO = '127.0.0.1';
     // Consultas por IP a cada JANELA_SEGUNDOS: descoberta e banco, e empresas (que confere senha)
     const LIMITE_CONSULTAS = 100;
     const LIMITE_EMPRESAS = 10;
@@ -58,24 +60,27 @@ class Maestriaerp_app extends CI_Controller {
         }
 
         // Compara só os dígitos, para aceitar o CNPJ gravado com ou sem máscara.
-        $cliente = $this->db->query("SELECT u.unidade, u.cnpj, hp.url_node, hp.token_api
+        // API única (api.maestriatech.com.br): valida apenas prefixo_banco e token_api, sem exigir url_node.
+        $cliente = $this->db->query("SELECT u.unidade, u.cnpj, hp.prefixo_banco, hp.token_api
                 FROM unidades u
-                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S' AND TRIM(hp.url_node) <> ''
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                    AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
             array(self::ID_PRODUTO, $cnpj))->row();
 
         if (!$cliente) {
-            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem acesso ao aplicativo.'), 404);
+            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem prefixo do banco e token da API cadastrados.'), 404);
             return;
         }
 
         $this->responder_json(array(
             'unidade' => (string) $cliente->unidade,
             'cnpj' => (string) $cliente->cnpj,
-            'url_node' => (string) $cliente->url_node,
-            'token_api' => (string) $cliente->token_api,
+            'prefixo_banco' => trim((string) $cliente->prefixo_banco),
+            'url_node' => self::URL_API_PADRAO,
+            'token_api' => trim((string) $cliente->token_api),
         ));
     }
 
@@ -89,27 +94,29 @@ class Maestriaerp_app extends CI_Controller {
             return;
         }
 
-        $cliente = $this->db->query("SELECT u.unidade, u.cnpj, hp.id AS id_habilitacao, hp.periodo_fim, hp.prefixo_banco, hp.ip_servidor, hp.url_node, hp.token_api
+        // API única para todas as empresas: valida prefixo_banco e token_api (sem exigir url_node nem ip_servidor).
+        $cliente = $this->db->query("SELECT u.unidade, u.cnpj, hp.id AS id_habilitacao, hp.periodo_fim, hp.prefixo_banco, hp.ip_servidor, hp.token_api
                 FROM unidades u
                 JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
-                    AND TRIM(hp.prefixo_banco) <> '' AND TRIM(hp.ip_servidor) <> ''
+                    AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
             array(self::ID_PRODUTO, $cnpj))->row();
 
         if (!$cliente) {
-            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem prefixo do banco e IP cadastrados.'), 404);
+            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem prefixo do banco e token da API cadastrados.'), 404);
             return;
         }
 
+        $ip = trim((string) $cliente->ip_servidor);
         $this->responder_json(array(
             'unidade' => (string) $cliente->unidade,
             'cnpj' => (string) $cliente->cnpj,
-            'prefixo_banco' => (string) $cliente->prefixo_banco,
-            'ip' => (string) $cliente->ip_servidor,
-            'url_node' => (string) $cliente->url_node,
-            'token_api' => (string) $cliente->token_api,
+            'prefixo_banco' => trim((string) $cliente->prefixo_banco),
+            'ip' => $ip !== '' ? $ip : self::IP_BANCO_PADRAO,
+            'url_node' => '',
+            'token_api' => trim((string) $cliente->token_api),
             'modulos' => $this->modulos_liberados($cliente),
         ));
     }
@@ -153,11 +160,11 @@ class Maestriaerp_app extends CI_Controller {
             return;
         }
 
-        // Mesmos critérios do banco(): habilitação ativa no produto Maestria, com prefixo e IP; a mais recente de cada CNPJ
-        $linhas = $this->db->query("SELECT u.unidade, u.cnpj, hp.url_node
+        // Mesmos critérios do banco(): habilitação ativa no produto Maestria, com prefixo e token; a mais recente de cada CNPJ
+        $linhas = $this->db->query("SELECT u.unidade, u.cnpj
                 FROM unidades u
                 JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
-                    AND TRIM(hp.prefixo_banco) <> '' AND TRIM(hp.ip_servidor) <> ''
+                    AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE TRIM(u.cnpj) <> ''
                 ORDER BY hp.id DESC",
             array(self::ID_PRODUTO))->result();
@@ -172,7 +179,7 @@ class Maestriaerp_app extends CI_Controller {
             $empresas[$cnpj] = array(
                 'cnpj' => $cnpj,
                 'unidade' => trim((string) $linha->unidade),
-                'servidor_proprio' => trim((string) $linha->url_node) !== '',
+                'servidor_proprio' => false,
             );
         }
         $empresas = array_values($empresas);
@@ -248,13 +255,13 @@ class Maestriaerp_app extends CI_Controller {
             return;
         }
 
-        // Unidades do usuário nas empresas dele, habilitadas no produto Maestria com prefixo e IP; a habilitação mais recente
-        $linhas = $this->db->query("SELECT u.unidade, u.cnpj, hp.url_node
+        // Unidades do usuário nas empresas dele, habilitadas no produto Maestria com prefixo e token; a habilitação mais recente
+        $linhas = $this->db->query("SELECT u.unidade, u.cnpj
                 FROM user_unidade uu
                 JOIN unidades u ON u.id = uu.unidade_id
                 JOIN empresas_users eu ON eu.user_id = uu.user_id AND eu.empresa_id = u.empresa_id
                 JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
-                    AND TRIM(hp.prefixo_banco) <> '' AND TRIM(hp.ip_servidor) <> ''
+                    AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE uu.user_id = ? AND TRIM(u.cnpj) <> ''
                 ORDER BY hp.id DESC",
             array(self::ID_PRODUTO, (int) $usuario->id))->result();
@@ -268,7 +275,7 @@ class Maestriaerp_app extends CI_Controller {
             $empresas[$cnpj] = array(
                 'cnpj' => $cnpj,
                 'unidade' => trim((string) $linha->unidade),
-                'servidor_proprio' => trim((string) $linha->url_node) !== '',
+                'servidor_proprio' => false,
             );
         }
 
@@ -302,6 +309,7 @@ class Maestriaerp_app extends CI_Controller {
         $habilitacao = $this->db->query("SELECT hp.token_api
                 FROM unidades u
                 JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                    AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
