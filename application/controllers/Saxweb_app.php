@@ -1,0 +1,464 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Endpoints públicos do MaestriaTech ERP e do aplicativo.
+ *
+ * descoberta: a partir do CNPJ, devolve a URL da API node e o token do cliente
+ * habilitado no produto Maestria.
+ *
+ * banco: a partir do CNPJ, devolve o prefixo do banco, o IP, a URL do node, o
+ * token da API do cliente habilitado no produto Maestria e os módulos liberados
+ * na habilitação.
+ *
+ * empresas: "Acesso restrito" do MaestriaTech ERP. Com o e-mail e a senha de um
+ * usuário da MaestriaTech dos grupos liberados (RESTRITO_*), lista as empresas
+ * habilitadas no produto Maestria. A API usa este endpoint nos dois caminhos do
+ * Acesso restrito (com e sem CNPJ).
+ *
+ * login: login do MaestriaTech ERP e do aplicativo pelo e-mail e senha de
+ * qualquer usuário da MaestriaTech (devolve o id e os CNPJs dele habilitados).
+ *
+ * usuarios: usuários ligados a um CNPJ, para o vínculo no Cadastro de
+ * colaboradores do MaestriaTech ERP (só com o token_api da habilitação).
+ */
+class Saxweb_app extends CI_Controller {
+
+    const ID_PRODUTO = ID_PRODUTO_SAXWEB;
+    // Consultas por IP a cada JANELA_SEGUNDOS: descoberta e banco, e empresas (que confere senha)
+    const LIMITE_CONSULTAS = 100;
+    const LIMITE_EMPRESAS = 10;
+    // login: todas as chamadas vêm do IP da API central; quem segura tentativa de senha é o login_attempts por e-mail
+    const LIMITE_LOGIN = 600;
+    const JANELA_SEGUNDOS = 60;
+
+    // Acesso restrito da MaestriaTech: só usuários ativos da Maestria Tech (empresa 1) em pelo
+    // menos um destes grupos da empresa 1 (groups; vínculo em users_groups)
+    const RESTRITO_EMPRESA_ID = 1;
+    const RESTRITO_GRUPOS = array(
+        1, // admin
+        2, // franqueadora_suporte
+        3, // desenvolvedor
+    );
+
+    public function __construct()
+    {
+        parent::__construct();
+        $this->load->database();
+    }
+
+    /**
+     * POST saxweb_app/descoberta  { "cnpj": "12.345.678/0001-90" }
+     */
+    public function descoberta()
+    {
+        $cnpj = $this->cnpj_da_requisicao();
+        if ($cnpj === null) {
+            return;
+        }
+
+        // Compara só os dígitos, para aceitar o CNPJ gravado com ou sem máscara.
+        $cliente = $this->db->query("SELECT u.unidade, u.cnpj, hp.url_node, hp.token_api
+                FROM unidades u
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S' AND TRIM(hp.url_node) <> ''
+                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
+                ORDER BY hp.id DESC
+                LIMIT 1",
+            array(self::ID_PRODUTO, $cnpj))->row();
+
+        if (!$cliente) {
+            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem acesso ao aplicativo.'), 404);
+            return;
+        }
+
+        $this->responder_json(array(
+            'unidade' => (string) $cliente->unidade,
+            'cnpj' => (string) $cliente->cnpj,
+            'url_node' => (string) $cliente->url_node,
+            'token_api' => (string) $cliente->token_api,
+        ));
+    }
+
+    /**
+     * POST saxweb_app/banco  { "cnpj": "12.345.678/0001-90" }
+     */
+    public function banco()
+    {
+        $cnpj = $this->cnpj_da_requisicao();
+        if ($cnpj === null) {
+            return;
+        }
+
+        $cliente = $this->db->query("SELECT u.unidade, u.cnpj, hp.id AS id_habilitacao, hp.periodo_fim, hp.prefixo_banco, hp.ip_servidor, hp.url_node, hp.token_api
+                FROM unidades u
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                    AND TRIM(hp.prefixo_banco) <> '' AND TRIM(hp.ip_servidor) <> ''
+                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
+                ORDER BY hp.id DESC
+                LIMIT 1",
+            array(self::ID_PRODUTO, $cnpj))->row();
+
+        if (!$cliente) {
+            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem prefixo do banco e IP cadastrados.'), 404);
+            return;
+        }
+
+        $this->responder_json(array(
+            'unidade' => (string) $cliente->unidade,
+            'cnpj' => (string) $cliente->cnpj,
+            'prefixo_banco' => (string) $cliente->prefixo_banco,
+            'ip' => (string) $cliente->ip_servidor,
+            'url_node' => (string) $cliente->url_node,
+            'token_api' => (string) $cliente->token_api,
+            'modulos' => $this->modulos_liberados($cliente),
+        ));
+    }
+
+    /**
+     * POST saxweb_app/empresas  { "email": "...", "password": "..." }
+     *
+     * "Acesso restrito" do MaestriaTech ERP: confere o e-mail e a senha de um usuário
+     * ativo da Maestria Tech (empresa 1) em um dos grupos RESTRITO_GRUPOS e devolve as
+     * empresas habilitadas no produto Maestria, com os mesmos critérios do banco().
+     * { "login": "success", "empresas": [{ "cnpj": "...", "unidade": "...", "servidor_proprio": false }] }
+     */
+    public function empresas()
+    {
+        if ($this->input->method() !== 'post') {
+            $this->output->set_header('Allow: POST');
+            $this->responder_json(array('erro' => true, 'msg' => 'Método não permitido.'), 405);
+            return;
+        }
+
+        // Limite próprio: confere senha e não pode servir para tentar senhas em sequência
+        if (!$this->dentro_do_limite('empresas')) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Muitas tentativas. Tente novamente em instantes.'), 429);
+            return;
+        }
+
+        $email = trim((string) $this->campo_enviado('email'));
+        $senha = (string) $this->campo_enviado('password');
+        if ($email === '' || $senha === '') {
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'Informe o e-mail e a senha.'), 401);
+            return;
+        }
+
+        // Usuário ativo da Maestria Tech (empresa 1) em um dos grupos liberados. Os demais recebem a mesma resposta de
+        // senha errada, sem revelar se o e-mail existe
+        $usuario = $this->usuario_restrito($email);
+
+        $this->load->model('ion_auth_model');
+        if (!$usuario || $this->ion_auth_model->hash_password_db((int) $usuario->id, $senha) !== TRUE) {
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'E-mail ou senha inválidos, ou usuário sem permissão para o acesso restrito.'), 401);
+            return;
+        }
+
+        // Mesmos critérios do banco(): habilitação ativa no produto Maestria, com prefixo e IP; a mais recente de cada CNPJ
+        $linhas = $this->db->query("SELECT u.unidade, u.cnpj, hp.url_node
+                FROM unidades u
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                    AND TRIM(hp.prefixo_banco) <> '' AND TRIM(hp.ip_servidor) <> ''
+                WHERE TRIM(u.cnpj) <> ''
+                ORDER BY hp.id DESC",
+            array(self::ID_PRODUTO))->result();
+
+        $empresas = array();
+        foreach ($linhas as $linha) {
+            // O banco() compara só os dígitos: CNPJ que não chega a 14 dígitos não entraria
+            $cnpj = preg_replace('/\D/', '', (string) $linha->cnpj);
+            if (strlen($cnpj) !== 14 || isset($empresas[$cnpj])) {
+                continue;
+            }
+            $empresas[$cnpj] = array(
+                'cnpj' => $cnpj,
+                'unidade' => trim((string) $linha->unidade),
+                'servidor_proprio' => trim((string) $linha->url_node) !== '',
+            );
+        }
+        $empresas = array_values($empresas);
+        usort($empresas, function ($a, $b) {
+            return strcasecmp($a['unidade'], $b['unidade']);
+        });
+
+        $this->responder_json(array('login' => 'success', 'empresas' => $empresas));
+    }
+
+    /**
+     * POST saxweb_app/login  { "email": "...", "password": "..." }
+     *
+     * Login do MaestriaTech ERP e do aplicativo pelo usuário da MaestriaTech: confere o e-mail e
+     * a senha de qualquer usuário ativo (cliente ou equipe) e devolve o id dele e os CNPJs das
+     * unidades dele habilitados no produto Maestria, com os mesmos critérios do banco().
+     * Usuário da equipe MaestriaTech (RESTRITO_GRUPOS da empresa 1):
+     * { "login": "success", "restrito": true, "usuario": {...}, "empresas": [] } —
+     * a API recusa e indica o botão "Acesso restrito".
+     */
+    public function login()
+    {
+        if ($this->input->method() !== 'post') {
+            $this->output->set_header('Allow: POST');
+            $this->responder_json(array('erro' => true, 'msg' => 'Método não permitido.'), 405);
+            return;
+        }
+
+        if (!$this->dentro_do_limite('login')) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Muitas tentativas. Tente novamente em instantes.'), 429);
+            return;
+        }
+
+        $email = trim((string) $this->campo_enviado('email'));
+        $senha = (string) $this->campo_enviado('password');
+        if ($email === '' || $senha === '') {
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'Informe o e-mail e a senha.'), 401);
+            return;
+        }
+
+        $this->load->model('ion_auth_model');
+        if ($this->ion_auth_model->is_time_locked_out($email)) {
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'Muitas tentativas com senha errada. Aguarde alguns minutos ou recupere a senha.'), 429);
+            return;
+        }
+
+        // Usuário ativo e ligado a alguma empresa (como o login web). Sem ele ou com senha errada: a mesma resposta
+        $usuario = $this->db->query("SELECT u.id, u.email, u.first_name, u.last_name
+                FROM users u
+                WHERE u.email = ? AND u.active = 1
+                    AND EXISTS (SELECT 1 FROM empresas_users eu WHERE eu.user_id = u.id)
+                ORDER BY u.id DESC
+                LIMIT 1",
+            array($email))->row();
+
+        if (!$usuario || $this->ion_auth_model->hash_password_db((int) $usuario->id, $senha) !== TRUE) {
+            $this->ion_auth_model->increase_login_attempts($email);
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'E-mail ou senha inválidos.'), 401);
+            return;
+        }
+        $this->ion_auth_model->clear_login_attempts($email);
+
+        // Equipe MaestriaTech (grupos do acesso restrito, como o empresas()): não entra pela conta comum, e sim pelo botão
+        // "Acesso restrito". Conferido depois da senha, para não revelar quem é da equipe
+        $restrito = $this->usuario_restrito($email);
+        if ($restrito && (int) $restrito->id === (int) $usuario->id) {
+            $this->responder_json(array(
+                'login' => 'success',
+                'restrito' => true,
+                'usuario' => array('id' => (int) $usuario->id, 'nome' => trim($usuario->first_name . ' ' . $usuario->last_name), 'email' => (string) $usuario->email),
+                'empresas' => array(),
+            ));
+            return;
+        }
+
+        // Unidades do usuário nas empresas dele, habilitadas no produto Maestria com prefixo e IP; a habilitação mais recente
+        $linhas = $this->db->query("SELECT u.unidade, u.cnpj, hp.url_node
+                FROM user_unidade uu
+                JOIN unidades u ON u.id = uu.unidade_id
+                JOIN empresas_users eu ON eu.user_id = uu.user_id AND eu.empresa_id = u.empresa_id
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                    AND TRIM(hp.prefixo_banco) <> '' AND TRIM(hp.ip_servidor) <> ''
+                WHERE uu.user_id = ? AND TRIM(u.cnpj) <> ''
+                ORDER BY hp.id DESC",
+            array(self::ID_PRODUTO, (int) $usuario->id))->result();
+
+        $empresas = array();
+        foreach ($linhas as $linha) {
+            $cnpj = preg_replace('/\D/', '', (string) $linha->cnpj);
+            if (strlen($cnpj) !== 14 || isset($empresas[$cnpj])) {
+                continue;
+            }
+            $empresas[$cnpj] = array(
+                'cnpj' => $cnpj,
+                'unidade' => trim((string) $linha->unidade),
+                'servidor_proprio' => trim((string) $linha->url_node) !== '',
+            );
+        }
+
+        $this->responder_json(array(
+            'login' => 'success',
+            'usuario' => array(
+                'id' => (int) $usuario->id,
+                'nome' => trim($usuario->first_name . ' ' . $usuario->last_name),
+                'email' => (string) $usuario->email,
+            ),
+            'empresas' => array_values($empresas),
+        ));
+    }
+
+    /**
+     * POST saxweb_app/usuarios  { "cnpj": "...", "token": "<token_api da habilitação>" }
+     *
+     * Usuários da MaestriaTech ligados às unidades deste CNPJ (user_unidade), ativos, para
+     * o Cadastro de colaboradores vincular o colaborador ao usuário (cad_vend.XKEY_USUARIO_ID).
+     * Só com o token_api da habilitação do CNPJ.
+     * { "usuarios": [{ "id": 1, "nome": "...", "email": "..." }] }
+     */
+    public function usuarios()
+    {
+        $cnpj = $this->cnpj_da_requisicao();
+        if ($cnpj === null) {
+            return;
+        }
+
+        $token = trim((string) $this->campo_enviado('token'));
+        $habilitacao = $this->db->query("SELECT hp.token_api
+                FROM unidades u
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
+                ORDER BY hp.id DESC
+                LIMIT 1",
+            array(self::ID_PRODUTO, $cnpj))->row();
+
+        if (!$habilitacao || trim((string) $habilitacao->token_api) === '' || $token === '' || !hash_equals(trim((string) $habilitacao->token_api), $token)) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Token inválido para este CNPJ.'), 401);
+            return;
+        }
+
+        $linhas = $this->db->query("SELECT DISTINCT us.id, us.email, us.first_name, us.last_name
+                FROM unidades u
+                JOIN user_unidade uu ON uu.unidade_id = u.id
+                JOIN users us ON us.id = uu.user_id AND us.active = 1
+                JOIN empresas_users eu ON eu.user_id = us.id AND eu.empresa_id = u.empresa_id
+                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
+                ORDER BY us.first_name, us.last_name, us.id",
+            array($cnpj))->result();
+
+        $usuarios = array();
+        foreach ($linhas as $linha) {
+            $usuarios[] = array(
+                'id' => (int) $linha->id,
+                'nome' => trim($linha->first_name . ' ' . $linha->last_name),
+                'email' => (string) $linha->email,
+            );
+        }
+        $this->responder_json(array('usuarios' => $usuarios));
+    }
+
+    /**
+     * Usuário com acesso restrito pelo e-mail: ativo, vinculado à empresa
+     * RESTRITO_EMPRESA_ID e em pelo menos um dos RESTRITO_GRUPOS dessa empresa.
+     * Não confere a senha (quem chama confere com o hash_password_db).
+     */
+    private function usuario_restrito($email)
+    {
+        $empresa = (int) self::RESTRITO_EMPRESA_ID;
+        $grupos = implode(', ', array_map('intval', self::RESTRITO_GRUPOS));
+
+        return $this->db->query("SELECT u.id
+                FROM users u
+                WHERE u.email = ? AND u.active = 1
+                    AND EXISTS (SELECT 1 FROM empresas_users eu WHERE eu.user_id = u.id AND eu.empresa_id = $empresa)
+                    AND EXISTS (SELECT 1
+                        FROM users_groups ug
+                        JOIN `groups` g ON g.id = ug.group_id
+                        WHERE ug.user_id = u.id AND g.empresa_id = $empresa AND g.id IN ($grupos))
+                ORDER BY u.id DESC
+                LIMIT 1",
+            array($email))->row();
+    }
+
+    /**
+     * Módulos da habilitação do produto Maestria com acesso Liberado (L) ou Consulta (C),
+     * do produto e ativos, só com a habilitação dentro do período:
+     * [{ "nome": "Food", "status": "L" }].
+     */
+    private function modulos_liberados($cliente)
+    {
+        if (!empty($cliente->periodo_fim) && $cliente->periodo_fim < date('Y-m-d')) {
+            return array();
+        }
+
+        $modulos = array();
+        foreach ($this->db->query("SELECT m.nome, hm.status
+                FROM habilitacoes_modulo hm
+                JOIN modulos m ON m.id = hm.id_modulo AND m.status = 'S'
+                WHERE hm.id_habilitacao = ? AND hm.status IN ('L', 'C')
+                ORDER BY m.nome",
+            array((int) $cliente->id_habilitacao))->result() as $modulo) {
+            $modulos[] = array('nome' => (string) $modulo->nome, 'status' => (string) $modulo->status);
+        }
+        return $modulos;
+    }
+
+    /**
+     * Valida o método, o limite de consultas e o CNPJ enviado. Devolve os 14
+     * dígitos do CNPJ ou null, já tendo respondido o erro.
+     */
+    private function cnpj_da_requisicao()
+    {
+        if ($this->input->method() !== 'post') {
+            $this->output->set_header('Allow: POST');
+            $this->responder_json(array('erro' => true, 'msg' => 'Método não permitido.'), 405);
+            return null;
+        }
+
+        if (!$this->dentro_do_limite()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Muitas consultas. Tente novamente em instantes.'), 429);
+            return null;
+        }
+
+        $cnpj = preg_replace('/\D/', '', (string) $this->cnpj_enviado());
+        if (strlen($cnpj) !== 14) {
+            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ inválido.'), 400);
+            return null;
+        }
+
+        return $cnpj;
+    }
+
+    /**
+     * Aceita o CNPJ como campo de formulário ou no corpo JSON.
+     */
+    private function cnpj_enviado()
+    {
+        return $this->campo_enviado('cnpj');
+    }
+
+    /**
+     * Aceita o campo como formulário ou no corpo JSON.
+     */
+    private function campo_enviado($nome)
+    {
+        $valor = $this->input->post($nome);
+        if ($valor !== null) {
+            return $valor;
+        }
+
+        $json = json_decode($this->input->raw_input_stream, true);
+        return is_array($json) && isset($json[$nome]) && is_scalar($json[$nome]) ? $json[$nome] : '';
+    }
+
+    /**
+     * Limite de consultas por IP, guardado em arquivo temporário, para dificultar
+     * a varredura de CNPJs. Se o arquivo não puder ser aberto, a consulta segue.
+     */
+    private function dentro_do_limite($grupo = 'consulta')
+    {
+        $sufixo = $grupo === 'consulta' ? '' : $grupo . '_';
+        $arquivo = sys_get_temp_dir() . '/maestria_app_' . $sufixo . md5($this->input->ip_address()) . '.json';
+        $fp = @fopen($arquivo, 'c+');
+        if (!$fp) {
+            return true;
+        }
+
+        flock($fp, LOCK_EX);
+        $registro = json_decode(stream_get_contents($fp), true);
+        $agora = time();
+        if (!is_array($registro) || !isset($registro['inicio'], $registro['total']) || $registro['inicio'] + self::JANELA_SEGUNDOS <= $agora) {
+            $registro = array('inicio' => $agora, 'total' => 0);
+        }
+        $registro['total']++;
+
+        ftruncate($fp, 0);
+        rewind($fp);
+        fwrite($fp, json_encode($registro));
+        flock($fp, LOCK_UN);
+        fclose($fp);
+
+        $limites = array('empresas' => self::LIMITE_EMPRESAS, 'login' => self::LIMITE_LOGIN);
+        return $registro['total'] <= (isset($limites[$grupo]) ? $limites[$grupo] : self::LIMITE_CONSULTAS);
+    }
+
+    private function responder_json($dados, $status = 200)
+    {
+        $this->output->set_content_type('application/json')->set_status_header($status)->set_output(json_encode($dados));
+    }
+}

@@ -89,8 +89,8 @@ defined('EXIT__AUTO_MAX')      OR define('EXIT__AUTO_MAX', 125); // highest auto
 | Produtos
 |--------------------------------------------------------------------------
 |
-| Id do produto SaxWeb na tabela produtos. Usado pelo aplicativo e pela aba
-| "Dados do APP" da filial (prefixo do banco e IP).
+| Id do produto Maestria na tabela produtos. Usado pelo aplicativo, pela aba
+| "Dados do APP" da filial (prefixo do banco e IP) e por Saxweb_app.
 |
 */
-defined('ID_PRODUTO_SAXWEB')   OR define('ID_PRODUTO_SAXWEB', 10);
+defined('ID_PRODUTO_SAXWEB')   OR define('ID_PRODUTO_SAXWEB', 3);
