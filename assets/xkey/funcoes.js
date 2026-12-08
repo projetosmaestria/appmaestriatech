@@ -463,9 +463,9 @@ function add_resposta(tipo, chamado_id) {
     $('.dialogo-anexo').html('');
   }
 }
-// Acumula os arquivos de várias seleções/arrastes no input anexo[] do formulário de anexo do chamado.
-function iniciarAnexosDialogo(cfg) {
-  cfg = cfg || window.CHAMADO_ANEXO_CONFIG || {
+// Componente reutilizável para anexos múltiplos (várias seleções + arrastar/soltar) no diálogo e no modal Escalar.
+function iniciarUploaderAnexos(opcoes) {
+  var cfg = opcoes.cfg || window.CHAMADO_ANEXO_CONFIG || {
     tipos: [],
     max_mb: 100,
     max_bytes: 100 * 1024 * 1024,
@@ -474,7 +474,10 @@ function iniciarAnexosDialogo(cfg) {
     retencao_dias: 7,
     video_exts: ['mp4','webm','mov','avi','mkv','m4v','wmv','mpeg','mpg','3gp','ogv']
   };
-  var input = document.getElementById('anexo');
+  var input = document.getElementById(opcoes.inputId);
+  if (!input) {
+    return null;
+  }
   var arquivos = [];
   var podeAcumular = typeof DataTransfer !== 'undefined';
 
@@ -498,7 +501,7 @@ function iniciarAnexosDialogo(cfg) {
   }
 
   function sincronizar() {
-    var $lista = $('#anexo-dialogo-lista').empty();
+    var $lista = $(opcoes.listaSelector).empty();
     var validos = 0;
     var transfer = podeAcumular ? new DataTransfer() : null;
     $.each(arquivos, function(indice, arquivo) {
@@ -528,7 +531,9 @@ function iniciarAnexosDialogo(cfg) {
     if (podeAcumular && transfer) {
       input.files = transfer.files;
     }
-    $('#anexo-dialogo-salvar').prop('disabled', !validos);
+    if (opcoes.obrigatorio && opcoes.submitSelector) {
+      $(opcoes.submitSelector).prop('disabled', !validos);
+    }
   }
 
   function adicionar(lista) {
@@ -547,17 +552,28 @@ function iniciarAnexosDialogo(cfg) {
     sincronizar();
   }
 
-  $(input).on('change', function() {
+  function limpar() {
+    arquivos = [];
+    if (podeAcumular) {
+      input.files = new DataTransfer().files;
+    } else {
+      $(input).val('');
+    }
+    sincronizar();
+  }
+
+  $(input).off('change.anexoUploader').on('change.anexoUploader', function() {
     // Cada seleção substitui this.files; somamos à lista e sincronizar() regrava o input.
     adicionar(Array.prototype.slice.call(this.files));
   });
 
-  $('.anexo-dialogo-drop')
-    .on('dragenter dragover', function(e) {
+  $(opcoes.dropSelector)
+    .off('.anexoUploader')
+    .on('dragenter.anexoUploader dragover.anexoUploader', function(e) {
       e.preventDefault();
       $(this).css({ borderColor: '#3c8dbc', background: '#eef5fa' });
     })
-    .on('dragleave drop', function(e) {
+    .on('dragleave.anexoUploader drop.anexoUploader', function(e) {
       e.preventDefault();
       $(this).css({ borderColor: '#c9d3dd', background: '#f9fbfc' });
       if (e.type === 'drop' && podeAcumular && e.originalEvent.dataTransfer.files.length) {
@@ -565,11 +581,52 @@ function iniciarAnexosDialogo(cfg) {
       }
     });
 
-  $('#resposta-chamado-form').on('submit', function() {
-    var totalEnvio = input.files ? input.files.length : arquivos.length;
-    $('#anexo-dialogo-salvar').prop('disabled', true).html("<i class='fa fa-spinner fa-spin'></i> Enviando " + totalEnvio + (totalEnvio === 1 ? ' arquivo...' : ' arquivos...'));
+  if (opcoes.formSelector && opcoes.submitSelector) {
+    $(opcoes.formSelector).off('submit.anexoUploader').on('submit.anexoUploader', function() {
+      var totalEnvio = input.files ? input.files.length : arquivos.length;
+      if (totalEnvio > 0) {
+        var verbo = opcoes.textoEnvio || 'Enviando';
+        $(opcoes.submitSelector).prop('disabled', true).html("<i class='fa fa-spinner fa-spin'></i> " + verbo + " " + totalEnvio + (totalEnvio === 1 ? ' arquivo...' : ' arquivos...'));
+      }
+    });
+  }
+
+  return { limpar: limpar, sincronizar: sincronizar };
+}
+
+// Acumula os arquivos de várias seleções/arrastes no input anexo[] do formulário de anexo do chamado.
+function iniciarAnexosDialogo(cfg) {
+  return iniciarUploaderAnexos({
+    cfg: cfg,
+    inputId: 'anexo',
+    listaSelector: '#anexo-dialogo-lista',
+    dropSelector: '.anexo-dialogo-drop',
+    formSelector: '#resposta-chamado-form',
+    submitSelector: '#anexo-dialogo-salvar',
+    obrigatorio: true,
+    textoEnvio: 'Enviando'
   });
 }
+
+// Inicializa o uploader de múltiplos arquivos no modal Escalar quando presente na tela de detalhes.
+$(function() {
+  if ($('#anexo-escalar').length) {
+    var uploaderEscalar = iniciarUploaderAnexos({
+      inputId: 'anexo-escalar',
+      listaSelector: '#anexo-escalar-lista',
+      dropSelector: '.anexo-escalar-drop',
+      formSelector: '#form-escalar_chamado',
+      submitSelector: '#btn-escalar',
+      obrigatorio: false,
+      textoEnvio: 'Escalando e enviando'
+    });
+    $('#escalarModal').on('hidden.bs.modal', function() {
+      if (uploaderEscalar) {
+        uploaderEscalar.limpar();
+      }
+    });
+  }
+});
 
 function informarArquivos(files) {
   var html = "";

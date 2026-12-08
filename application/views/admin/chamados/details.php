@@ -742,12 +742,15 @@ $escalar_horas_previstas = ($chamado->horas_prevista !== null && $chamado->horas
                     <h5><span class="escalar-step">4</span> Mensagem para quem vai assumir <small class="text-muted">(recomendado)</small></h5>
                     <textarea id='dialogo' name='dialogo' class='form-control' rows='4' placeholder='O que já foi feito, o que falta e o motivo de escalar. Ex.: "Erro reproduzido no ambiente do cliente; precisa de ajuste na rotina de faturamento."'></textarea>
                     <div class="escalar-attach">
-                        <label class='btn btn-default btn-sm' for='anexo-escalar'>
-                            <input type='file' id='anexo-escalar' name='anexo' accept="<?php echo html_escape('.' . implode(',.', $anexo_tipos_lista)); ?>" style='display:none' onchange="$('#upload-file-info-escalar').text(this.files.length ? this.files[0].name : '')">
-                            <i class="fa fa-paperclip"></i> Anexar arquivo
-                        </label>
-                        <span class='text-muted small' id='upload-file-info-escalar'></span>
-                        <div class="text-muted small" style="margin-top:4px;">Aceita vídeos e arquivos até <?php echo (int) ($anexo_upload_cfg['max_size'] / 1024); ?> MB. Arquivos &gt; <?php echo (int) $anexo_retencao['limite_mb']; ?> MB são excluídos após <?php echo (int) $anexo_retencao['dias']; ?> dias.</div>
+                        <div class="anexo-escalar-drop" style="padding:12px;border:2px dashed #c9d3dd;border-radius:6px;background:#f9fbfc;text-align:center;">
+                            <label class='btn btn-default btn-sm' for='anexo-escalar' style='margin:0;'>
+                                <i class="fa fa-paperclip"></i> Adicionar arquivos...
+                                <input type='file' id='anexo-escalar' name='anexo[]' multiple accept="<?php echo html_escape('.' . implode(',.', $anexo_tipos_lista)); ?>" style='display:none'>
+                            </label>
+                            <div class="text-muted small" style="margin-top:6px;">Você pode adicionar quantos arquivos quiser (incluindo vídeos, até <?php echo (int) ($anexo_upload_cfg['max_size'] / 1024); ?> MB por arquivo), em várias seleções ou arrastando para cá. Todos ficam no mesmo diálogo.</div>
+                            <div class="small" style="margin-top:4px;color:#b26a00;"><i class="fa fa-clock-o"></i> Arquivos maiores que <?php echo (int) $anexo_retencao['limite_mb']; ?> MB são excluídos automaticamente do servidor após <?php echo (int) $anexo_retencao['dias']; ?> dias.</div>
+                        </div>
+                        <ul class="list-group" id="anexo-escalar-lista" style="margin:8px 0 0;"></ul>
                     </div>
                     <p class="help-block">A mensagem e as mudanças de responsável, programador, serviço e prazo ficam registradas na conversa do chamado.</p>
                     <?php if (!empty($acesso_interno)) { ?>

@@ -3194,6 +3194,15 @@ class Chamados extends Admin_Controller
 			redirect('auth', 'refresh');
 		}
 
+		if ($this->input->method() === 'post' && empty($_POST) && !empty($_SERVER['CONTENT_LENGTH'])) {
+			$this->session->set_flashdata('message', show_alert_error('O envio excedeu o limite máximo configurado no servidor (' . ini_get('post_max_size') . ').'));
+			$referer = isset($_SERVER['HTTP_REFERER']) ? (string) $_SERVER['HTTP_REFERER'] : '';
+			if ($referer !== '' && strpos($referer, base_url('chamados/details/')) === 0) {
+				redirect($referer, 'refresh');
+			}
+			redirect('chamados', 'refresh');
+		}
+
 		//$this->form_validation->set_rules('responsavel', 'lang:create_validation_responsavel_label', 'required');
 		$this->form_validation->set_rules('produto', 'lang:create_validation_produto_label', 'required');
 		$this->form_validation->set_rules('modulo', 'lang:create_validation_modulo_label', 'required');
@@ -3370,19 +3379,50 @@ class Chamados extends Admin_Controller
 					$this->chamados_model->create_dialogo($dados);
 				}
 
-				if (isset($_FILES['anexo']) && ! empty($_FILES['anexo']['name']) && $_FILES['anexo']['error'] !== UPLOAD_ERR_NO_FILE) {
-					$_FILES['anexo']['name'] = removerAcentos($_FILES['anexo']['name']);
-					$this->load->library('upload', get_upload_config());
-					$this->upload->initialize(get_upload_config());
-					if ($this->upload->do_upload('anexo')) {
-						$dados_anexo["chamado_id"] = $_POST["chamado_id"];
-						$dados_anexo["responsavel_id"] = $this->session->userdata('user_id');
-						$dados_anexo["anexo"] = $this->upload->data('file_name');
-						$dados_anexo["created"] = date("Y-m-d H:i:s");
-						$dados_anexo["interno"] = $restrito ? 1 : 0;
-
-						$anexo_create = $this->chamados_model->create_anexo($dados_anexo);
+				$anexos_escalar_enviados = array();
+				$erros_upload_escalar = array();
+				if (isset($_FILES['anexo']) && ! empty($_FILES['anexo']['name'])) {
+					$config_upload = get_upload_config();
+					if (!is_dir($config_upload['upload_path'])) {
+						@mkdir($config_upload['upload_path'], 0755, true);
 					}
+					$this->load->library('upload', $config_upload);
+					// Todos os arquivos enviados na escalada compartilham o mesmo horário para agrupar em uma única mensagem na conversa.
+					$created_anexo = date("Y-m-d H:i:s");
+					$nomes = is_array($_FILES['anexo']['name']) ? $_FILES['anexo']['name'] : array($_FILES['anexo']['name']);
+					$tipos = is_array($_FILES['anexo']['type']) ? $_FILES['anexo']['type'] : array($_FILES['anexo']['type']);
+					$tmps = is_array($_FILES['anexo']['tmp_name']) ? $_FILES['anexo']['tmp_name'] : array($_FILES['anexo']['tmp_name']);
+					$erros_arr = is_array($_FILES['anexo']['error']) ? $_FILES['anexo']['error'] : array($_FILES['anexo']['error']);
+					$tamanhos = is_array($_FILES['anexo']['size']) ? $_FILES['anexo']['size'] : array($_FILES['anexo']['size']);
+
+					foreach ($nomes as $key => $nome_arquivo) {
+						if ($erros_arr[$key] === UPLOAD_ERR_NO_FILE || $nome_arquivo === '') {
+							continue;
+						}
+						$_FILES['anexo_escalar_item'] = array(
+							'name'     => removerAcentos($nome_arquivo),
+							'type'     => $tipos[$key],
+							'tmp_name' => $tmps[$key],
+							'error'    => $erros_arr[$key],
+							'size'     => $tamanhos[$key],
+						);
+						$this->upload->initialize($config_upload);
+						if ($this->upload->do_upload('anexo_escalar_item')) {
+							$arquivo_salvo = $this->upload->data('file_name');
+							$dados_anexo = array(
+								'chamado_id'     => $_POST["chamado_id"],
+								'responsavel_id' => $this->session->userdata('user_id'),
+								'anexo'          => $arquivo_salvo,
+								'created'        => $created_anexo,
+								'interno'        => $restrito ? 1 : 0,
+							);
+							$this->chamados_model->create_anexo($dados_anexo);
+							$anexos_escalar_enviados[] = $arquivo_salvo;
+						} else {
+							$erros_upload_escalar[] = html_escape($nome_arquivo) . ': ' . strip_tags($this->upload->display_errors('', ''));
+						}
+					}
+					unset($_FILES['anexo_escalar_item']);
 				}
 
 				$chamado = $this->chamados_model->get(array(
@@ -3418,6 +3458,18 @@ class Chamados extends Admin_Controller
 					if ($msg_adicional != "")
 						$msg_adicional .= "<br>";
 					$msg_adicional .= "<b>Mensagem de quem escalou:</b><br>" . nl2br(html_escape($this->input->post('dialogo')));
+				}
+				if (!empty($anexos_escalar_enviados)) {
+					if ($msg_adicional != "")
+						$msg_adicional .= "<br><br>";
+					$msg_adicional .= "<b>" . (count($anexos_escalar_enviados) > 1 ? "Anexos enviados:" : "Anexo enviado:") . "</b>";
+					foreach ($anexos_escalar_enviados as $arq_esc) {
+						$info_esc = chamado_anexo_info($arq_esc);
+						$nota_esc = $info_esc['temporario']
+							? ' <span style="font-size:11px;color:#b26a00;">(dispon&iacute;vel por ' . (int) $info_esc['retencao_dias'] . ' dias)</span>'
+							: '';
+						$msg_adicional .= '<div style="margin-top:4px;">&#128206; <a href="' . base_url('upload/anexo/' . rawurlencode($arq_esc)) . '" style="color:#3c8dbc;text-decoration:none;font-weight:bold;">' . html_escape($arq_esc) . '</a>' . $nota_esc . '</div>';
+					}
 				}
 				list($padrao_email_ass, $padrao_email_msg) = $this->aplicar_email_chamado(9, $_POST["chamado_id"], array(
 					'{msg_adicional}' => $msg_adicional !== '' ? '<div style="margin:0 0 16px;padding:12px 14px;background:#f7f9fb;border-left:3px solid #3c8dbc;font-size:14px;line-height:1.5;color:#444444;">' . $msg_adicional . '</div>' : '',
@@ -3492,7 +3544,11 @@ class Chamados extends Admin_Controller
 				}
 			}
 
-			$this->session->set_flashdata('message', show_alert_success($restrito ? "Chamado escalado com sucesso (restrito)." : "Chamado escalado com sucesso."));
+			$mensagem_escalar = show_alert_success($restrito ? "Chamado escalado com sucesso (restrito)." : "Chamado escalado com sucesso.");
+			if (!empty($erros_upload_escalar)) {
+				$mensagem_escalar .= show_alert_error('Alguns anexos não foram enviados:<br>' . implode('<br>', $erros_upload_escalar));
+			}
+			$this->session->set_flashdata('message', $mensagem_escalar);
 		} else {
 			$this->session->set_flashdata('message', show_alert_error(validation_errors()));
 		}
