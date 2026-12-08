@@ -6,6 +6,7 @@ $field_error_class = function ($field) {
 };
 $required_mark = ' <span class="text-red">*</span>';
 $anexo_config = get_upload_config();
+$anexo_retencao = get_chamado_anexo_retencao();
 $anexo_tipos = explode('|', $anexo_config['allowed_types']);
 $anexo_max_kb = (int) $anexo_config['max_size'];
 $anexos_existentes = isset($anexos_existentes) ? $anexos_existentes : array();
@@ -175,11 +176,23 @@ $cancel_url = $redirect_param !== '' && preg_match('~^[a-z0-9_/-]+$~i', $redirec
                             <div class="anexo-existentes">
                                 <div class="anexo-existentes-title"><?php echo count($anexos_existentes) ?> arquivo<?php echo count($anexos_existentes) === 1 ? '' : 's' ?> no chamado</div>
                                 <ul class="anexo-list">
-                                    <?php foreach ($anexos_existentes as $anexo) { ?>
+                                    <?php foreach ($anexos_existentes as $anexo) {
+                                        $info_anexo = chamado_anexo_info($anexo->anexo, $anexo->created);
+                                    ?>
                                         <li>
-                                            <i class="fa fa-file-o text-muted"></i>
-                                            <a class="anexo-nome" href="<?php echo base_url('upload/anexo/' . rawurlencode($anexo->anexo)) ?>" target="_blank" title="<?php echo html_escape($anexo->anexo) ?>"><?php echo html_escape($anexo->anexo) ?></a>
-                                            <span class="anexo-info"><?php echo $anexo->created ? date('d/m/Y', strtotime($anexo->created)) : '' ?></span>
+                                            <i class="fa <?php echo !$info_anexo['existe'] ? 'fa-ban text-muted' : ($info_anexo['eh_video'] ? 'fa-file-video-o text-primary' : 'fa-file-o text-muted'); ?>"></i>
+                                            <?php if ($info_anexo['existe']) { ?>
+                                                <a class="anexo-nome" href="<?php echo base_url('upload/anexo/' . rawurlencode($anexo->anexo)) ?>" target="_blank" title="<?php echo html_escape($anexo->anexo) ?>"><?php echo html_escape($anexo->anexo) ?></a>
+                                                <span class="anexo-info"<?php echo $info_anexo['temporario'] ? ' style="color:#b26a00;"' : ''; ?>>
+                                                    <?php echo $anexo->created ? date('d/m/Y', strtotime($anexo->created)) : '' ?>
+                                                    <?php if ($info_anexo['temporario'] && $info_anexo['expira_em']) { ?>
+                                                        · expira em <?php echo date('d/m/Y', $info_anexo['expira_em']); ?>
+                                                    <?php } ?>
+                                                </span>
+                                            <?php } else { ?>
+                                                <span class="anexo-nome text-muted" style="text-decoration:line-through;" title="<?php echo html_escape($anexo->anexo) ?>"><?php echo html_escape($anexo->anexo) ?></span>
+                                                <span class="anexo-info">removido após <?php echo (int) $info_anexo['retencao_dias']; ?> dias (&gt; <?php echo (int) $info_anexo['retencao_mb']; ?> MB)</span>
+                                            <?php } ?>
                                         </li>
                                     <?php } ?>
                                 </ul>
@@ -192,7 +205,9 @@ $cancel_url = $redirect_param !== '' && preg_match('~^[a-z0-9_/-]+$~i', $redirec
                                    accept="<?php echo html_escape('.' . implode(',.', $anexo_tipos)); ?>">
                         </label>
                         <p class="help-block">
-                            Até <?php echo $anexo_max_kb / 1024; ?> MB por arquivo. Formatos: <?php echo html_escape(implode(', ', $anexo_tipos)); ?>.
+                            Até <?php echo $anexo_max_kb / 1024; ?> MB por arquivo (incluindo vídeos).
+                            <span style="color:#b26a00;"><i class="fa fa-clock-o"></i> Arquivos maiores que <?php echo (int) $anexo_retencao['limite_mb']; ?> MB são excluídos automaticamente do servidor após <?php echo (int) $anexo_retencao['dias']; ?> dias.</span><br>
+                            Formatos: <?php echo html_escape(implode(', ', $anexo_tipos)); ?>.
                         </p>
                         <ul class="anexo-list" id="anexo-list"></ul>
                     </div>
@@ -375,10 +390,18 @@ $cancel_url = $redirect_param !== '' && preg_match('~^[a-z0-9_/-]+$~i', $redirec
         var anexoInput = document.getElementById('anexo');
         var anexoTipos = <?php echo json_encode($anexo_tipos); ?>;
         var anexoMaxBytes = <?php echo $anexo_max_kb * 1024; ?>;
+        var anexoRetencaoBytes = <?php echo (int) $anexo_retencao['limite_bytes']; ?>;
+        var anexoRetencaoDias = <?php echo (int) $anexo_retencao['dias']; ?>;
+        var anexoVideoExts = <?php echo json_encode($anexo_retencao['video_exts']); ?>;
         var anexoFiles = [];
 
         function formatSize(bytes) {
             return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+        }
+
+        function isVideoFile(file) {
+            var ext = file.name.indexOf('.') !== -1 ? file.name.split('.').pop().toLowerCase() : '';
+            return anexoVideoExts.indexOf(ext) !== -1;
         }
 
         function anexoProblem(file) {
@@ -402,10 +425,17 @@ $cancel_url = $redirect_param !== '' && preg_match('~^[a-z0-9_/-]+$~i', $redirec
                     transfer.items.add(file);
                     validCount++;
                 }
+                var isTemp = !problem && file.size > anexoRetencaoBytes;
+                var infoText = problem || (formatSize(file.size) + (isTemp ? ' · expira em ' + anexoRetencaoDias + ' dias' : ''));
+                var iconClass = problem ? 'fa-exclamation-triangle text-red' : (isVideoFile(file) ? 'fa-file-video-o text-primary' : 'fa-file-o text-muted');
+                var $info = $('<span class="anexo-info">').text(infoText);
+                if (isTemp) {
+                    $info.css('color', '#b26a00');
+                }
                 $('<li>').toggleClass('is-invalid', !!problem)
-                    .append($('<i class="fa">').addClass(problem ? 'fa-exclamation-triangle text-red' : 'fa-file-o text-muted'))
+                    .append($('<i class="fa">').addClass(iconClass))
                     .append($('<span class="anexo-nome">').text(file.name).attr('title', file.name))
-                    .append($('<span class="anexo-info">').text(problem || formatSize(file.size)))
+                    .append($info)
                     .append($('<button type="button" class="btn btn-box-tool" title="Remover">')
                         .html('<i class="fa fa-times"></i>')
                         .on('click', function() {

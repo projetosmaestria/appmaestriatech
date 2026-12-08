@@ -103,6 +103,9 @@ foreach ($conversa as $indice => $item) {
         $conversa[$indice]['arquivos'] = array_reverse($item['arquivos']);
     }
 }
+$anexo_upload_cfg = get_upload_config();
+$anexo_retencao = get_chamado_anexo_retencao();
+$anexo_tipos_lista = explode('|', $anexo_upload_cfg['allowed_types']);
 ?>
 <div class="content-wrapper">
     <section class="content-header">
@@ -116,6 +119,17 @@ foreach ($conversa as $indice => $item) {
         } ?>
         <input type="hidden" name="acesso_interno" id="acesso_interno" value="<?php echo @$acesso_interno ?>">
         <input type="hidden" id="id_chamado" name="id_chamado" value="<?php echo $chamado->id ?>">
+        <script>
+            window.CHAMADO_ANEXO_CONFIG = <?php echo json_encode(array(
+                'tipos'          => $anexo_tipos_lista,
+                'max_mb'         => (int) ($anexo_upload_cfg['max_size'] / 1024),
+                'max_bytes'      => (int) $anexo_upload_cfg['max_size'] * 1024,
+                'retencao_mb'    => (int) $anexo_retencao['limite_mb'],
+                'retencao_bytes' => (int) $anexo_retencao['limite_bytes'],
+                'retencao_dias'  => (int) $anexo_retencao['dias'],
+                'video_exts'     => $anexo_retencao['video_exts'],
+            )); ?>;
+        </script>
 
         <div class="row">
             <div class="col-lg-8">
@@ -239,10 +253,22 @@ foreach ($conversa as $indice => $item) {
                                                 <?php } ?>
                                                 <?php if ($is_attachment) { ?>
                                                     <div class="chamado-files">
-                                                        <?php foreach ($dialog['arquivos'] as $arquivo) { ?>
-                                                            <a href="<?php echo html_escape(base_url("upload/anexo/" . rawurlencode($arquivo))) ?>" target="_blank" class="chamado-file" download>
-                                                                <i class="fa fa-file-o"></i> <?php echo html_escape($arquivo) ?> <i class="fa fa-download"></i>
-                                                            </a>
+                                                        <?php foreach ($dialog['arquivos'] as $arquivo) {
+                                                            $info_anexo = chamado_anexo_info($arquivo, $dialog['created']);
+                                                        ?>
+                                                            <?php if ($info_anexo['existe']) { ?>
+                                                                <a href="<?php echo html_escape(base_url("upload/anexo/" . rawurlencode($arquivo))) ?>" target="_blank" class="chamado-file<?php echo $info_anexo['temporario'] ? ' chamado-file-temp' : '' ?>" download title="<?php echo html_escape($arquivo . ($info_anexo['temporario'] && $info_anexo['expira_em'] ? ' — arquivo > ' . $info_anexo['retencao_mb'] . ' MB, expira em ' . date('d/m/Y', $info_anexo['expira_em']) : '')) ?>">
+                                                                    <i class="fa <?php echo $info_anexo['eh_video'] ? 'fa-file-video-o' : 'fa-file-o' ?>"></i> <?php echo html_escape($arquivo) ?>
+                                                                    <?php if ($info_anexo['temporario'] && $info_anexo['expira_em']) { ?>
+                                                                        <span class="chamado-file-badge"><i class="fa fa-clock-o"></i> até <?php echo date('d/m', $info_anexo['expira_em']) ?></span>
+                                                                    <?php } ?>
+                                                                    <i class="fa fa-download"></i>
+                                                                </a>
+                                                            <?php } else { ?>
+                                                                <span class="chamado-file chamado-file-expirado" title="Arquivo removido automaticamente do servidor após <?php echo (int) $info_anexo['retencao_dias'] ?> dias por ser maior que <?php echo (int) $info_anexo['retencao_mb'] ?> MB.">
+                                                                    <i class="fa fa-ban"></i> <span class="chamado-file-nome-expirado"><?php echo html_escape($arquivo) ?></span> <small>(removido após <?php echo (int) $info_anexo['retencao_dias'] ?> dias)</small>
+                                                                </span>
+                                                            <?php } ?>
                                                         <?php } ?>
                                                     </div>
                                                 <?php } ?>
@@ -717,10 +743,11 @@ $escalar_horas_previstas = ($chamado->horas_prevista !== null && $chamado->horas
                     <textarea id='dialogo' name='dialogo' class='form-control' rows='4' placeholder='O que já foi feito, o que falta e o motivo de escalar. Ex.: "Erro reproduzido no ambiente do cliente; precisa de ajuste na rotina de faturamento."'></textarea>
                     <div class="escalar-attach">
                         <label class='btn btn-default btn-sm' for='anexo-escalar'>
-                            <input type='file' id='anexo-escalar' name='anexo' style='display:none' onchange="$('#upload-file-info-escalar').text(this.files.length ? this.files[0].name : '')">
+                            <input type='file' id='anexo-escalar' name='anexo' accept="<?php echo html_escape('.' . implode(',.', $anexo_tipos_lista)); ?>" style='display:none' onchange="$('#upload-file-info-escalar').text(this.files.length ? this.files[0].name : '')">
                             <i class="fa fa-paperclip"></i> Anexar arquivo
                         </label>
                         <span class='text-muted small' id='upload-file-info-escalar'></span>
+                        <div class="text-muted small" style="margin-top:4px;">Aceita vídeos e arquivos até <?php echo (int) ($anexo_upload_cfg['max_size'] / 1024); ?> MB. Arquivos &gt; <?php echo (int) $anexo_retencao['limite_mb']; ?> MB são excluídos após <?php echo (int) $anexo_retencao['dias']; ?> dias.</div>
                     </div>
                     <p class="help-block">A mensagem e as mudanças de responsável, programador, serviço e prazo ficam registradas na conversa do chamado.</p>
                     <?php if (!empty($acesso_interno)) { ?>
@@ -1514,6 +1541,28 @@ $escalar_horas_previstas = ($chamado->horas_prevista !== null && $chamado->horas
         border-radius: 4px;
         background: #f9fafc;
         font-size: 12px;
+    }
+    .chamado-file-temp {
+        border-color: #f0d39a;
+        background: #fffaf0;
+    }
+    .chamado-file-badge {
+        display: inline-block;
+        margin: 0 4px;
+        padding: 1px 5px;
+        border-radius: 3px;
+        background: #fcf0d6;
+        color: #9a5b00;
+        font-size: 11px;
+    }
+    .chamado-file-expirado {
+        color: #888;
+        background: #f4f4f4;
+        border-style: dashed;
+        cursor: default;
+    }
+    .chamado-file-nome-expirado {
+        text-decoration: line-through;
     }
     .chamado-actions-grid {
         display: grid;

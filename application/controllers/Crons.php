@@ -30,6 +30,7 @@ class Crons extends CI_Controller {
     public function index()
     {
         //log_message('error', 'crons');
+        limpar_anexos_grandes_chamado(false);
 
         $this->alert_failed_day();
 
@@ -1485,6 +1486,7 @@ class Crons extends CI_Controller {
     }
 
     public function chamado_apontamentos() {
+        limpar_anexos_grandes_chamado(false);
         $admin_prefs = $this->crons_model->get_admin_prefs();
 
         foreach ($admin_prefs->result() as $admin_pref) {
@@ -2023,5 +2025,29 @@ AND YEAR(p.termino_real) = YEAR(CURRENT_DATE()) AND p.status = 'FI' AND p.empres
                 }
             }
         }
+    }
+
+    /**
+     * Remove fisicamente de upload/anexo/ arquivos de chamados maiores que 5 MB com mais de 7 dias.
+     * Pode ser chamado via crontab (CLI ou HTTP): crons/limpar_anexos_grandes
+     */
+    public function limpar_anexos_grandes()
+    {
+        $retencao = get_chamado_anexo_retencao();
+        $res = limpar_anexos_grandes_chamado(true);
+        $payload = array(
+            'sucesso'            => true,
+            'regra'              => 'Arquivos > ' . $retencao['limite_mb'] . ' MB com mais de ' . $retencao['dias'] . ' dias',
+            'analisados'         => $res['analisados'],
+            'removidos'          => $res['removidos'],
+            'mb_liberados'       => round($res['bytes_liberados'] / 1048576, 2),
+            'erros'              => $res['erros'],
+            'arquivos_removidos' => $res['arquivos_removidos'],
+        );
+
+        if (!$this->input->is_cli_request()) {
+            $this->output->set_content_type('application/json', 'utf-8');
+        }
+        $this->output->set_output(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . PHP_EOL);
     }
 }

@@ -433,27 +433,47 @@ function add_resposta(tipo, chamado_id) {
       $('.dialogo-anexo').hide().html(html).fadeIn('slow');
     }
     if(tipo == 2) {
+      var cfg = window.CHAMADO_ANEXO_CONFIG || {
+        tipos: ['jpg','png','gif','jpeg','bmp','pdf','txt','csv','rtf','doc','docx','odt','xls','xlsx','xlsm','xlsb','ods','ppt','pptx','pps','ppsx','odp','zip','rar','mp4','webm','mov','avi','mkv','m4v','wmv','mpeg','mpg','3gp','ogv'],
+        max_mb: 100,
+        max_bytes: 100 * 1024 * 1024,
+        retencao_mb: 5,
+        retencao_bytes: 5 * 1024 * 1024,
+        retencao_dias: 7,
+        video_exts: ['mp4','webm','mov','avi','mkv','m4v','wmv','mpeg','mpg','3gp','ogv']
+      };
+      var acceptAttr = cfg.tipos && cfg.tipos.length ? '.' + cfg.tipos.join(',.') : '';
       var html_anexo_interno = '';
       if($('#acesso_interno').val() == "1")
         html_anexo_interno = "<div class='form-group'><label for='anexo_interno'><input type='checkbox' id='anexo_interno' name='interno' value='1'> <i class='fa fa-lock'></i> Interno</label><div class='text-muted small'>O solicitante não vê os arquivos e o e-mail vai só para a equipe.</div></div>";
       var html = "<form enctype='multipart/form-data' id='resposta-chamado-form' action='"+$('#base_url').val()+"chamados/anexo/"+chamado_id+"' method='post'>"+
         "<div class='form-group'><br><label for='anexo_desc'>Descrição do Anexo</label><textarea id='anexo_desc' name='anexo_desc' class='form-control' rows='3' placeholder='Digite aqui...'></textarea></div>"+
         "<div class='form-group anexo-dialogo-drop' style='padding:12px;border:2px dashed #c9d3dd;border-radius:6px;background:#f9fbfc;text-align:center;'>"+
-          "<label class='btn btn-default' for='anexo' style='margin:0;'><i class='fa fa-paperclip'></i> Adicionar arquivos... <input id='anexo' type='file' name='anexo[]' multiple style='display:none'></label>"+
-          "<div class='text-muted small' style='margin-top:6px;'>Você pode adicionar quantos arquivos quiser, em várias seleções ou arrastando para cá. Todos ficam no mesmo diálogo.</div>"+
+          "<label class='btn btn-default' for='anexo' style='margin:0;'><i class='fa fa-paperclip'></i> Adicionar arquivos... <input id='anexo' type='file' name='anexo[]' multiple accept='"+acceptAttr+"' style='display:none'></label>"+
+          "<div class='text-muted small' style='margin-top:6px;'>Você pode adicionar quantos arquivos quiser (incluindo vídeos, até "+cfg.max_mb+" MB por arquivo), em várias seleções ou arrastando para cá. Todos ficam no mesmo diálogo.</div>"+
+          "<div class='small' style='margin-top:4px;color:#b26a00;'><i class='fa fa-clock-o'></i> Arquivos maiores que "+cfg.retencao_mb+" MB são excluídos automaticamente do servidor após "+cfg.retencao_dias+" dias.</div>"+
         "</div>"+
         "<ul class='list-group' id='anexo-dialogo-lista' style='margin-bottom:10px;'></ul>"+
         html_anexo_interno+
         "<div class='form-group'><button type='submit' class='btn btn-primary btn-flat' id='anexo-dialogo-salvar' disabled>Salvar</button></div></form>";
       $('.dialogo-anexo').hide().html(html).fadeIn('slow');
-      iniciarAnexosDialogo();
+      iniciarAnexosDialogo(cfg);
     }
   } else {
     $('.dialogo-anexo').html('');
   }
 }
 // Acumula os arquivos de várias seleções/arrastes no input anexo[] do formulário de anexo do chamado.
-function iniciarAnexosDialogo() {
+function iniciarAnexosDialogo(cfg) {
+  cfg = cfg || window.CHAMADO_ANEXO_CONFIG || {
+    tipos: [],
+    max_mb: 100,
+    max_bytes: 100 * 1024 * 1024,
+    retencao_mb: 5,
+    retencao_bytes: 5 * 1024 * 1024,
+    retencao_dias: 7,
+    video_exts: ['mp4','webm','mov','avi','mkv','m4v','wmv','mpeg','mpg','3gp','ogv']
+  };
   var input = document.getElementById('anexo');
   var arquivos = [];
   var podeAcumular = typeof DataTransfer !== 'undefined';
@@ -462,25 +482,53 @@ function iniciarAnexosDialogo() {
     return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
   }
 
+  function extensao(nome) {
+    return nome && nome.indexOf('.') !== -1 ? nome.split('.').pop().toLowerCase() : '';
+  }
+
+  function problemaArquivo(arquivo) {
+    var ext = extensao(arquivo.name);
+    if (cfg.tipos && cfg.tipos.length && (!ext || cfg.tipos.indexOf(ext) === -1)) {
+      return 'Formato não permitido';
+    }
+    if (cfg.max_bytes && arquivo.size > cfg.max_bytes) {
+      return 'Maior que ' + cfg.max_mb + ' MB';
+    }
+    return '';
+  }
+
   function sincronizar() {
     var $lista = $('#anexo-dialogo-lista').empty();
+    var validos = 0;
+    var transfer = podeAcumular ? new DataTransfer() : null;
     $.each(arquivos, function(indice, arquivo) {
+      var problema = problemaArquivo(arquivo);
+      if (!problema) {
+        validos++;
+        if (transfer) {
+          transfer.items.add(arquivo);
+        }
+      }
+      var ehVideo = cfg.video_exts && cfg.video_exts.indexOf(extensao(arquivo.name)) !== -1;
+      var ehTemp = !problema && cfg.retencao_bytes && arquivo.size > cfg.retencao_bytes;
+      var icone = problema ? 'fa-exclamation-triangle text-red' : (ehVideo ? 'fa-file-video-o text-primary' : 'fa-file-o text-muted');
+      var infoTexto = problema || (tamanho(arquivo.size) + (ehTemp ? ' · expira em ' + cfg.retencao_dias + ' dias' : ''));
+      var $info = $("<span class='small'>").text(infoTexto).css('color', problema ? '#a94442' : (ehTemp ? '#b26a00' : '#777'));
       $("<li class='list-group-item' style='display:flex;align-items:center;gap:8px;padding:6px 10px;'>")
-        .append("<i class='fa fa-file-o text-muted'></i>")
+        .css(problema ? { borderColor: '#f2c6c6', backgroundColor: '#fdf3f3' } : {})
+        .append("<i class='fa " + icone + "'></i>")
         .append($("<span style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>").text(arquivo.name).attr('title', arquivo.name))
-        .append($("<span class='text-muted small'>").text(tamanho(arquivo.size)))
+        .append($info)
         .append($("<button type='button' class='btn btn-box-tool' title='Remover'><i class='fa fa-times'></i></button>").on('click', function() {
           arquivos.splice(indice, 1);
           sincronizar();
         }))
         .appendTo($lista);
     });
-    if (podeAcumular) {
-      var transfer = new DataTransfer();
-      $.each(arquivos, function(i, arquivo) { transfer.items.add(arquivo); });
+    if (podeAcumular && transfer) {
       input.files = transfer.files;
     }
-    $('#anexo-dialogo-salvar').prop('disabled', !arquivos.length);
+    $('#anexo-dialogo-salvar').prop('disabled', !validos);
   }
 
   function adicionar(lista) {
@@ -518,7 +566,8 @@ function iniciarAnexosDialogo() {
     });
 
   $('#resposta-chamado-form').on('submit', function() {
-    $('#anexo-dialogo-salvar').prop('disabled', true).html("<i class='fa fa-spinner fa-spin'></i> Enviando " + arquivos.length + (arquivos.length === 1 ? ' arquivo...' : ' arquivos...'));
+    var totalEnvio = input.files ? input.files.length : arquivos.length;
+    $('#anexo-dialogo-salvar').prop('disabled', true).html("<i class='fa fa-spinner fa-spin'></i> Enviando " + totalEnvio + (totalEnvio === 1 ? ' arquivo...' : ' arquivos...'));
   });
 }
 

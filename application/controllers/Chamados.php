@@ -74,6 +74,7 @@ class Chamados extends Admin_Controller
 		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "index")) {
 			redirect('auth/login', 'refresh');
 		} else {
+			limpar_anexos_grandes_chamado(false);
 			$grupos_permissoes = $this->ion_auth->get_users_groups_permissoes();
 			$usuario_limitado = false;
 			if ($grupos_permissoes->num_rows() > 0) {
@@ -1172,14 +1173,18 @@ class Chamados extends Admin_Controller
 
 		$linhas = '';
 		foreach (array_reverse($anexos) as $anexo) {
-			$arquivo = FCPATH . 'upload/anexo/' . $anexo->anexo;
-			$tamanho = is_file($arquivo) ? filesize($arquivo) : 0;
-			$tamanho_desc = $tamanho >= 1048576 ? number_format($tamanho / 1048576, 1, ',', '.') . ' MB' : max(1, round($tamanho / 1024)) . ' KB';
+			$info = chamado_anexo_info($anexo->anexo, isset($anexo->created) ? $anexo->created : null);
+			$nota_temp = $info['temporario']
+				? ' <span style="font-size:11px;color:#b26a00;">(dispon&iacute;vel por ' . (int) $info['retencao_dias'] . ' dias)</span>'
+				: '';
+			$celula_nome = $info['existe']
+				? '<a href="' . base_url('upload/anexo/' . rawurlencode($anexo->anexo)) . '" style="color:#3c8dbc;text-decoration:none;font-weight:bold;">' . html_escape($anexo->anexo) . '</a>' . $nota_temp
+				: '<span style="color:#999999;text-decoration:line-through;">' . html_escape($anexo->anexo) . '</span> <span style="font-size:11px;color:#999999;">(removido ap&oacute;s ' . (int) $info['retencao_dias'] . ' dias)</span>';
 			$linhas .= '<tr>' .
 				'<td style="padding:10px 12px;border-bottom:1px solid #eeeeee;font-size:14px;">' .
-					'<a href="' . base_url('upload/anexo/' . rawurlencode($anexo->anexo)) . '" style="color:#3c8dbc;text-decoration:none;font-weight:bold;">' . html_escape($anexo->anexo) . '</a>' .
+					$celula_nome .
 				'</td>' .
-				'<td align="right" style="padding:10px 12px;border-bottom:1px solid #eeeeee;font-size:12px;color:#999999;white-space:nowrap;">' . ($tamanho ? $tamanho_desc : '') . '</td>' .
+				'<td align="right" style="padding:10px 12px;border-bottom:1px solid #eeeeee;font-size:12px;color:#999999;white-space:nowrap;">' . ($info['tamanho_formatado'] !== '' ? $info['tamanho_formatado'] : '') . '</td>' .
 			'</tr>';
 		}
 
@@ -1237,10 +1242,13 @@ class Chamados extends Admin_Controller
 		return $erros;
 	}
 
-	public function edit($id)
+	public function edit($id = NULL)
 	{
 		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "edit")) {
 			redirect('auth', 'refresh');
+		}
+		if (empty($id)) {
+			redirect('chamados', 'refresh');
 		}
 
 		$grupos_usuarios_chamado = $this->chamados_model->get_groups();
@@ -1647,11 +1655,16 @@ class Chamados extends Admin_Controller
 		}
 	}
 
-	public function details($id)
+	public function details($id = NULL)
 	{
-		if (! $this->ion_auth->logged_in() or ! $id or empty($id) or ! $this->ion_auth->has_permissao("chamados", "details")) {
+		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "details")) {
 			redirect('auth', 'refresh');
 		}
+		if (empty($id)) {
+			redirect('chamados', 'refresh');
+		}
+
+		limpar_anexos_grandes_chamado(false);
 
 		// carregar checklists e suas etapas para modal precoce
 		$this->load->model('checklists_model');
@@ -1717,7 +1730,7 @@ class Chamados extends Admin_Controller
 		}
 
 		/* Breadcrumbs */
-		$this->breadcrumbs->unshift(2, lang('menu_chamados_details'), 'chamados/details');
+		$this->breadcrumbs->unshift(2, lang('menu_chamados_details'), 'chamados/details/' . $id);
 		$this->data['breadcrumb'] = $this->breadcrumbs->show();
 
 		/* Variables */
@@ -2025,14 +2038,17 @@ class Chamados extends Admin_Controller
 		$this->template->admin_render('admin/chamados/details', $this->data);
 	}
 
-	public function dialogo($id)
+	public function dialogo($id = NULL)
 	{
-		if (! $this->ion_auth->logged_in() or ! $id or empty($id) or ! $this->ion_auth->has_permissao("chamados", "dialogo")) {
+		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "dialogo")) {
 			redirect('auth', 'refresh');
+		}
+		if (empty($id)) {
+			redirect('chamados', 'refresh');
 		}
 
 		/* Breadcrumbs */
-		$this->breadcrumbs->unshift(2, lang('menu_chamados_details'), 'chamados/details');
+		$this->breadcrumbs->unshift(2, lang('menu_chamados_details'), 'chamados/details/' . $id);
 		$this->data['breadcrumb'] = $this->breadcrumbs->show();
 
 		/* Variables */
@@ -2223,15 +2239,18 @@ class Chamados extends Admin_Controller
 		redirect('chamados/details/' . $id, 'refresh');
 	}
 
-	public function anexo($id)
+	public function anexo($id = NULL)
 	{
 		$id = (int) $id;
-		if (! $this->ion_auth->logged_in() or ! $id or ! $this->ion_auth->has_permissao("chamados", "anexo")) {
+		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "anexo")) {
 			redirect('auth', 'refresh');
+		}
+		if (! $id) {
+			redirect('chamados', 'refresh');
 		}
 
 		/* Breadcrumbs */
-		$this->breadcrumbs->unshift(2, lang('menu_chamados_details'), 'chamados/details');
+		$this->breadcrumbs->unshift(2, lang('menu_chamados_details'), 'chamados/details/' . $id);
 		$this->data['breadcrumb'] = $this->breadcrumbs->show();
 
 		/* Variables */
@@ -2249,6 +2268,11 @@ class Chamados extends Admin_Controller
 		$this->page_title->clear();
 		$this->page_title->push(lang('chamados_details') . ": " . $chamado->id);
 		$this->data['pagetitle'] = $this->page_title->show();
+
+		if ($this->input->method() === 'post' && empty($_FILES) && !empty($_SERVER['CONTENT_LENGTH'])) {
+			$this->session->set_flashdata('message', show_alert_error('O envio excedeu o limite máximo configurado no servidor (' . ini_get('post_max_size') . ').'));
+			redirect('chamados/details/' . $id, 'refresh');
+		}
 
 		if (! empty($_FILES['anexo']['name']) && is_array($_FILES['anexo']['name'])) {
 			$this->load->library('upload', get_upload_config());
@@ -2332,7 +2356,11 @@ class Chamados extends Admin_Controller
 
 				$arquivos_email = '';
 				foreach (array_filter(array_map('trim', explode(',', $upload_msgs))) as $arquivo) {
-					$arquivos_email .= '<div style="margin-top:4px;font-size:14px;">&#128206; <a href="' . base_url('upload/anexo/' . rawurlencode($arquivo)) . '" style="color:#3c8dbc;text-decoration:none;font-weight:bold;">' . html_escape($arquivo) . '</a></div>';
+					$info_anexo = chamado_anexo_info($arquivo, $created_envio);
+					$nota_temp = $info_anexo['temporario']
+						? ' <span style="font-size:11px;color:#b26a00;">(dispon&iacute;vel por ' . (int) $info_anexo['retencao_dias'] . ' dias)</span>'
+						: '';
+					$arquivos_email .= '<div style="margin-top:4px;font-size:14px;">&#128206; <a href="' . base_url('upload/anexo/' . rawurlencode($arquivo)) . '" style="color:#3c8dbc;text-decoration:none;font-weight:bold;">' . html_escape($arquivo) . '</a>' . $nota_temp . '</div>';
 				}
 				list($padrao_email_ass, $padrao_email_msg) = $this->aplicar_email_chamado(7, $id, array(
 					'{anexo_autor}' => html_escape(trim($this->chamados_model->get_user_name($this->session->userdata('user_id')))),
@@ -3342,8 +3370,10 @@ class Chamados extends Admin_Controller
 					$this->chamados_model->create_dialogo($dados);
 				}
 
-				if (isset($_FILES) && ! empty($_FILES)) {
+				if (isset($_FILES['anexo']) && ! empty($_FILES['anexo']['name']) && $_FILES['anexo']['error'] !== UPLOAD_ERR_NO_FILE) {
+					$_FILES['anexo']['name'] = removerAcentos($_FILES['anexo']['name']);
 					$this->load->library('upload', get_upload_config());
+					$this->upload->initialize(get_upload_config());
 					if ($this->upload->do_upload('anexo')) {
 						$dados_anexo["chamado_id"] = $_POST["chamado_id"];
 						$dados_anexo["responsavel_id"] = $this->session->userdata('user_id');
@@ -3690,12 +3720,15 @@ class Chamados extends Admin_Controller
 		redirect('chamados/details/' . $_POST["chamado_id"], 'refresh');
 	}
 
-	public function imprimir($id)
+	public function imprimir($id = NULL)
 	{
 		log_message('error', '=== INICIANDO IMPRIMIR - ID: ' . $id);
 		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "imprimir")) {
 			log_message('error', 'IMPRIMIR - Sem permissão ou não logado');
 			redirect('auth', 'refresh');
+		}
+		if (empty($id)) {
+			redirect('chamados', 'refresh');
 		}
 
 		// Carregar modelos de checklists

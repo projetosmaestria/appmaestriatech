@@ -789,16 +789,164 @@ if ( ! function_exists('convertDateEUToBR'))
     }
 }
 
+if ( ! function_exists('get_chamado_anexo_retencao'))
+{
+    function get_chamado_anexo_retencao()
+    {
+        return array(
+            'max_mb'       => 100,
+            'limite_mb'    => 5,
+            'limite_bytes' => 5 * 1024 * 1024,
+            'dias'         => 7,
+            'video_exts'   => array('mp4', 'webm', 'mov', 'avi', 'mkv', 'm4v', 'wmv', 'mpeg', 'mpg', '3gp', 'ogv'),
+        );
+    }
+}
+
 if ( ! function_exists('get_upload_config'))
 {
     function get_upload_config()
     {
-        $max_size = 5; // Limite ajustado para 5MB
+        $retencao = get_chamado_anexo_retencao();
+        $max_size = $retencao['max_mb']; // Limite para vídeos e arquivos grandes (arquivos > 5MB expiram em 7 dias)
         $config['upload_path']          = './upload/anexo/';
-        $config['allowed_types']        = 'jpg|png|gif|jpeg|bmp|pdf|txt|csv|rtf|doc|docx|odt|xls|xlsx|xlsm|xlsb|ods|ppt|pptx|pps|ppsx|odp|zip|rar';
-        $config['max_size']             = 1024*$max_size;
+        $config['allowed_types']        = 'jpg|png|gif|jpeg|bmp|pdf|txt|csv|rtf|doc|docx|odt|xls|xlsx|xlsm|xlsb|ods|ppt|pptx|pps|ppsx|odp|zip|rar|mp4|webm|mov|avi|mkv|m4v|wmv|mpeg|mpg|3gp|ogv';
+        $config['max_size']             = 1024 * $max_size;
         return $config;
-    }   
+    }
+}
+
+if ( ! function_exists('chamado_anexo_info'))
+{
+    function chamado_anexo_info($arquivo, $created = null)
+    {
+        $retencao = get_chamado_anexo_retencao();
+        $nome = basename((string) $arquivo);
+        $caminho = FCPATH . 'upload/anexo/' . $nome;
+        $ext = strtolower(pathinfo($nome, PATHINFO_EXTENSION));
+        $existe = ($nome !== '' && is_file($caminho));
+        $tamanho = $existe ? (int) @filesize($caminho) : 0;
+        $temporario = $existe && ($tamanho > $retencao['limite_bytes']);
+        $expira_em = null;
+
+        if ($temporario) {
+            $base_ts = @filemtime($caminho);
+            if (!$base_ts && $created) {
+                $base_ts = strtotime($created);
+            }
+            if ($base_ts) {
+                $expira_em = $base_ts + ($retencao['dias'] * 86400);
+            }
+        }
+
+        $tamanho_formatado = '';
+        if ($tamanho > 0) {
+            $tamanho_formatado = $tamanho >= 1048576
+                ? number_format($tamanho / 1048576, 1, ',', '.') . ' MB'
+                : max(1, round($tamanho / 1024)) . ' KB';
+        }
+
+        return array(
+            'existe'            => $existe,
+            'caminho'           => $caminho,
+            'tamanho'           => $tamanho,
+            'tamanho_formatado' => $tamanho_formatado,
+            'temporario'        => $temporario,
+            'eh_video'          => in_array($ext, $retencao['video_exts'], true),
+            'expira_em'         => $expira_em,
+            'retencao_mb'       => $retencao['limite_mb'],
+            'retencao_dias'     => $retencao['dias'],
+        );
+    }
+}
+
+if ( ! function_exists('limpar_anexos_grandes_chamado'))
+{
+    /**
+     * Remove fisicamente da pasta upload/anexo/ (FTP/servidor) arquivos maiores que 5 MB
+     * com mais de 7 dias (1 semana), preservando o histórico no banco de dados.
+     *
+     * @param bool $forcar             true ignora o intervalo mínimo (uso em cron); false aplica throttle
+     * @param int  $intervalo_segundos intervalo mínimo entre execuções automáticas (padrão: 6 horas)
+     * @return array
+     */
+    function limpar_anexos_grandes_chamado($forcar = false, $intervalo_segundos = 21600)
+    {
+        $resultado = array(
+            'executado'          => false,
+            'analisados'         => 0,
+            'removidos'          => 0,
+            'bytes_liberados'    => 0,
+            'erros'              => 0,
+            'arquivos_removidos' => array(),
+        );
+
+        $agora = time();
+        $trava = APPPATH . 'cache/.limpeza_anexos_grandes';
+
+        if (!$forcar && is_file($trava)) {
+            $ultima = (int) @filemtime($trava);
+            if ($ultima > 0 && ($agora - $ultima) < $intervalo_segundos) {
+                return $resultado;
+            }
+        }
+
+        if (is_dir(APPPATH . 'cache') && is_writable(APPPATH . 'cache')) {
+            @file_put_contents($trava, date('Y-m-d H:i:s', $agora));
+        }
+
+        $pasta = FCPATH . 'upload/anexo/';
+        if (!is_dir($pasta)) {
+            return $resultado;
+        }
+
+        $retencao = get_chamado_anexo_retencao();
+        $limite_bytes = (int) $retencao['limite_bytes'];
+        $limite_ts = $agora - ((int) $retencao['dias'] * 86400);
+        $ignorados = array('.', '..', 'index.html', 'index.htm', 'index.php', '.htaccess');
+
+        $itens = @scandir($pasta);
+        if (!is_array($itens)) {
+            return $resultado;
+        }
+
+        $resultado['executado'] = true;
+
+        foreach ($itens as $item) {
+            if (in_array($item, $ignorados, true) || substr($item, 0, 1) === '.') {
+                continue;
+            }
+            $caminho = $pasta . $item;
+            if (!is_file($caminho)) {
+                continue;
+            }
+
+            $resultado['analisados']++;
+            $tamanho = @filesize($caminho);
+            $modificado = @filemtime($caminho);
+
+            if ($tamanho === false || $modificado === false) {
+                continue;
+            }
+
+            if ($tamanho > $limite_bytes && $modificado <= $limite_ts) {
+                if (@unlink($caminho)) {
+                    $resultado['removidos']++;
+                    $resultado['bytes_liberados'] += (int) $tamanho;
+                    $resultado['arquivos_removidos'][] = $item;
+                } else {
+                    $resultado['erros']++;
+                }
+            }
+        }
+
+        if ($resultado['removidos'] > 0 && function_exists('log_message')) {
+            $mb = number_format($resultado['bytes_liberados'] / 1048576, 2, ',', '.');
+            log_message('info', 'Limpeza automatica de anexos > ' . $retencao['limite_mb'] . 'MB: ' . $resultado['removidos'] . ' arquivo(s) removido(s) (' . $mb . ' MB liberados).');
+        }
+
+        return $resultado;
+    }
 }
 
 if ( ! function_exists('calcula_horas_uteis'))

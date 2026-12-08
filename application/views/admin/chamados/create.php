@@ -6,6 +6,7 @@ $field_error_class = function ($field) {
 };
 $required_mark = ' <span class="text-red">*</span>';
 $anexo_config = get_upload_config();
+$anexo_retencao = get_chamado_anexo_retencao();
 $anexo_tipos = explode('|', $anexo_config['allowed_types']);
 $anexo_max_kb = (int) $anexo_config['max_size'];
 ?>
@@ -159,7 +160,7 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
                 <div class="box box-primary">
                     <div class="box-header with-border">
                         <h3 class="box-title"><span class="step-number">4</span>Anexos <small class="text-muted">(opcional)</small></h3>
-                        <span class="box-subtitle">Prints da tela, planilhas ou documentos que ajudem a entender a demanda.</span>
+                        <span class="box-subtitle">Prints da tela, vídeos, planilhas ou documentos que ajudem a entender a demanda.</span>
                     </div>
                     <div class="box-body">
                         <label class="anexo-dropzone" for="anexo" id="anexo-dropzone">
@@ -169,7 +170,9 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
                                    accept="<?php echo html_escape('.' . implode(',.', $anexo_tipos)); ?>">
                         </label>
                         <p class="help-block">
-                            Até <?php echo $anexo_max_kb / 1024; ?> MB por arquivo. Formatos: <?php echo html_escape(implode(', ', $anexo_tipos)); ?>.
+                            Até <?php echo $anexo_max_kb / 1024; ?> MB por arquivo (incluindo vídeos).
+                            <span class="text-yellow" style="color:#b26a00;"><i class="fa fa-clock-o"></i> Arquivos maiores que <?php echo (int) $anexo_retencao['limite_mb']; ?> MB são excluídos automaticamente do servidor após <?php echo (int) $anexo_retencao['dias']; ?> dias.</span><br>
+                            Formatos: <?php echo html_escape(implode(', ', $anexo_tipos)); ?>.
                         </p>
                         <ul class="anexo-list" id="anexo-list"></ul>
                         <?php if (!empty($pode_anexo_interno)) { ?>
@@ -351,10 +354,18 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
         var anexoInput = document.getElementById('anexo');
         var anexoTipos = <?php echo json_encode($anexo_tipos); ?>;
         var anexoMaxBytes = <?php echo $anexo_max_kb * 1024; ?>;
+        var anexoRetencaoBytes = <?php echo (int) $anexo_retencao['limite_bytes']; ?>;
+        var anexoRetencaoDias = <?php echo (int) $anexo_retencao['dias']; ?>;
+        var anexoVideoExts = <?php echo json_encode($anexo_retencao['video_exts']); ?>;
         var anexoFiles = [];
 
         function formatSize(bytes) {
             return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+        }
+
+        function isVideoFile(file) {
+            var ext = file.name.indexOf('.') !== -1 ? file.name.split('.').pop().toLowerCase() : '';
+            return anexoVideoExts.indexOf(ext) !== -1;
         }
 
         function anexoProblem(file) {
@@ -378,10 +389,17 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
                     transfer.items.add(file);
                     validCount++;
                 }
+                var isTemp = !problem && file.size > anexoRetencaoBytes;
+                var infoText = problem || (formatSize(file.size) + (isTemp ? ' · expira em ' + anexoRetencaoDias + ' dias' : ''));
+                var iconClass = problem ? 'fa-exclamation-triangle text-red' : (isVideoFile(file) ? 'fa-file-video-o text-primary' : 'fa-file-o text-muted');
+                var $info = $('<span class="anexo-info">').text(infoText);
+                if (isTemp) {
+                    $info.css('color', '#b26a00');
+                }
                 $('<li>').toggleClass('is-invalid', !!problem)
-                    .append($('<i class="fa">').addClass(problem ? 'fa-exclamation-triangle text-red' : 'fa-file-o text-muted'))
+                    .append($('<i class="fa">').addClass(iconClass))
                     .append($('<span class="anexo-nome">').text(file.name).attr('title', file.name))
-                    .append($('<span class="anexo-info">').text(problem || formatSize(file.size)))
+                    .append($info)
                     .append($('<button type="button" class="btn btn-box-tool" title="Remover">')
                         .html('<i class="fa fa-times"></i>')
                         .on('click', function() {
