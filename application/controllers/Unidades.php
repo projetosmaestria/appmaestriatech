@@ -1142,8 +1142,8 @@ class Unidades extends Admin_Controller {
         unset($corpo, $senha);
 
         if ($r['erro'] !== '') {
-            // 424 (não 502): o Cloudflare troca o corpo de qualquer 502/5xx pela página dele e a mensagem do portal se perde
-            return $this->resposta_implantacao(424, array('ok' => false, 'mensagem' => $r['erro']));
+            // 422 (não 502): o Cloudflare troca o corpo de qualquer 5xx pela página dele; o CI3 só aceita códigos que conhece (424 dá erro)
+            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => $r['erro']));
         }
         $mensagem_api = isset($r['corpo']['message']) ? $r['corpo']['message'] : '';
         if ($r['status'] !== 202 || empty($r['corpo']['id'])) {
@@ -1158,7 +1158,7 @@ class Unidades extends Admin_Controller {
             $texto = isset($mapa[$r['status']]) ? $mapa[$r['status']] : 'A API respondeu com erro (' . $r['status'] . ').';
             $retorno = array('ok' => false, 'mensagem' => $texto);
             if (!empty($r['corpo']['erros']) && is_array($r['corpo']['erros'])) { $retorno['erros'] = $r['corpo']['erros']; $retorno['mensagem'] .= ' ' . implode(' ', $r['corpo']['erros']); }
-            return $this->resposta_implantacao($r['status'] === 422 || $r['status'] === 409 || $r['status'] === 403 ? $r['status'] : 424, $retorno);
+            return $this->resposta_implantacao($r['status'] === 422 || $r['status'] === 409 || $r['status'] === 403 ? $r['status'] : 422, $retorno);
         }
 
         $agora = date('Y-m-d H:i:s');
