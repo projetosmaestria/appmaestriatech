@@ -814,10 +814,11 @@ class Unidades extends Admin_Controller {
                     // No produto Maestria a API é única (api.maestriatech.com.br), validando prefixo do banco e token.
                     // Apenas administradores e desenvolvedores podem ver/alterar token_api.
                     $produtos_post = $this->input->post('produtos_app');
+                    $instalaveis = $this->produtos_instalaveis();
                     if (is_array($produtos_post)) {
                         foreach ($produtos_post as $id_produto => $campos) {
                             $update_hp = array();
-                            $eh_maestria = (int) $id_produto === ID_PRODUTO_SAXWEB;
+                            $eh_maestria = (int) $id_produto === ID_PRODUTO_SAXWEB || in_array((int) $id_produto, $instalaveis, true);
                             if (!$eh_maestria && isset($campos['url_node'])) {
                                 $update_hp['url_node'] = trim((string) $campos['url_node']);
                             }
@@ -850,7 +851,7 @@ class Unidades extends Admin_Controller {
         $produtos_app = array();
         $numeros = null;
         if ($editando) {
-            $produtos_app = $this->db->select('hp.id_produto, hp.url_node, hp.token_api, hp.prefixo_banco, hp.ip_servidor, hp.status, hp.periodo_fim, p.nome')
+            $produtos_app = $this->db->select('hp.id_produto, hp.url_node, hp.token_api, hp.prefixo_banco, hp.ip_servidor, hp.status, hp.periodo_fim, p.nome, p.instala_sistema')
                 ->from('habilitacoes_produto hp')->join('produtos p', 'hp.id_produto = p.id')
                 ->where('hp.id_cliente', (int) $unidade->id)->order_by('p.nome')->get()->result();
             if (!$pode_ver_token) {
@@ -920,10 +921,11 @@ class Unidades extends Admin_Controller {
         $this->data['numeros'] = $numeros;
         $this->data['produtos_app'] = $produtos_app;
         $this->data['pode_ver_token_api'] = $pode_ver_token;
-        $andamento = $editando ? $this->db->select('id')->where('unidade_id', (int) $unidade->id)->where('empresa_id', (int) $this->session->userdata('empresa_id'))
+        $andamento = $editando ? $this->db->select('id, produto_id')->where('unidade_id', (int) $unidade->id)->where('empresa_id', (int) $this->session->userdata('empresa_id'))
             ->group_start()->where_in('situacao', array('aguardando', 'executando'))->or_group_start()->where('situacao', 'concluido')->where('aplicada_em IS NULL', null, false)->group_end()->group_end()
             ->where('created_at >=', date('Y-m-d H:i:s', time() - 12 * 3600))->order_by('id', 'DESC')->limit(1)->get('implantacoes_saxweb')->row() : null;
         $this->data['implantacao_andamento'] = $andamento ? (int) $andamento->id : 0;
+        $this->data['implantacao_andamento_produto'] = $andamento ? (int) $andamento->produto_id : 0;
         $this->data['integracoes'] = $integracoes;
         $this->data['caracteristicas'] = $this->unidades_model->get_caracteristicas()->result();
         $this->data['ufs'] = get_uf();
@@ -1027,6 +1029,21 @@ class Unidades extends Admin_Controller {
     }
 
     /**
+     * Ids dos produtos da empresa marcados em Produtos > "Permite instalar o sistema" (produtos.instala_sistema = 'S').
+     */
+    private function produtos_instalaveis()
+    {
+        $ids = array();
+        if (!$this->db->field_exists('instala_sistema', 'produtos')) {
+            return $ids;
+        }
+        foreach ($this->db->select('id')->where('empresa_id', (int) $this->session->userdata('empresa_id'))->where('instala_sistema', 'S')->get('produtos')->result() as $linha) {
+            $ids[] = (int) $linha->id;
+        }
+        return $ids;
+    }
+
+    /**
      * Resposta JSON padrão das ações de implantação.
      */
     private function resposta_implantacao($status, $dados)
@@ -1055,14 +1072,19 @@ class Unidades extends Admin_Controller {
             return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'A implantação exige uma filial pessoa jurídica com CNPJ.'));
         }
 
-        $habilitacao = $this->db->where('id_cliente', (int) $unidade->id)->where('id_produto', ID_PRODUTO_SAXWEB)->order_by('id', 'DESC')->get('habilitacoes_produto')->row();
+        $produto_id = (int) $this->input->post('produto_id');
+        $produto = $this->db->where('id', $produto_id)->where('empresa_id', (int) $this->session->userdata('empresa_id'))->get('produtos')->row();
+        if (!$produto || !in_array($produto_id, $this->produtos_instalaveis(), true)) {
+            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'Este produto não permite instalar o sistema (marque em Produtos > Permite instalar o sistema).'));
+        }
+        $habilitacao = $this->db->where('id_cliente', (int) $unidade->id)->where('id_produto', $produto_id)->order_by('id', 'DESC')->get('habilitacoes_produto')->row();
         if (!$habilitacao || $habilitacao->status !== 'S') {
-            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'A filial não tem o produto SAX Web habilitado e ativo.'));
+            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'A filial não tem o produto ' . $produto->nome . ' habilitado e ativo.'));
         }
         if (trim((string) $habilitacao->prefixo_banco) !== '') {
             return $this->resposta_implantacao(409, array('ok' => false, 'mensagem' => 'Esta filial já tem prefixo de banco (' . $habilitacao->prefixo_banco . '): a base já foi implantada.'));
         }
-        $andamento = $this->db->where('unidade_id', (int) $unidade->id)->where_in('situacao', array('aguardando', 'executando'))
+        $andamento = $this->db->where('unidade_id', (int) $unidade->id)->where('produto_id', $produto_id)->where_in('situacao', array('aguardando', 'executando'))
             ->where('created_at >=', date('Y-m-d H:i:s', time() - 12 * 3600))->get('implantacoes_saxweb')->row();
         if ($andamento) {
             return $this->resposta_implantacao(409, array('ok' => false, 'mensagem' => 'Já existe uma implantação em andamento para esta filial.', 'implantacao_id' => (int) $andamento->id));
@@ -1088,7 +1110,7 @@ class Unidades extends Admin_Controller {
         if ($erros) {
             return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => implode(' ', $erros), 'erros' => $erros));
         }
-        $em_uso = $this->db->where('prefixo_banco', $prefixo)->where('id_produto', ID_PRODUTO_SAXWEB)->count_all_results('habilitacoes_produto');
+        $em_uso = $this->db->where('prefixo_banco', $prefixo)->where('id_produto', $produto_id)->count_all_results('habilitacoes_produto');
         if ($em_uso > 0) {
             return $this->resposta_implantacao(409, array('ok' => false, 'mensagem' => 'O prefixo "' . $prefixo . '" já é de outra filial.'));
         }
@@ -1141,6 +1163,7 @@ class Unidades extends Admin_Controller {
         $agora = date('Y-m-d H:i:s');
         $this->db->insert('implantacoes_saxweb', array(
             'unidade_id' => (int) $unidade->id,
+            'produto_id' => $produto_id,
             'empresa_id' => (int) $this->session->userdata('empresa_id'),
             'user_id' => (int) $this->session->userdata('user_id') ?: null,
             'api_id' => (string) $r['corpo']['id'],
@@ -1155,7 +1178,7 @@ class Unidades extends Admin_Controller {
 
     /**
      * GET unidades/implantacao_saxweb_status/<id da implantação no portal>
-     * Consulta o andamento na API. Quando conclui, grava prefixo, IP e token da API na habilitação do SAX Web (uma vez só).
+     * Consulta o andamento na API. Quando conclui, grava prefixo, IP e token da API na habilitação do produto (uma vez só).
      */
     public function implantacao_saxweb_status($id = null)
     {
@@ -1201,7 +1224,7 @@ class Unidades extends Admin_Controller {
 
         if ($saida['situacao'] === 'concluido' && !empty($api['resultado']['token_api'])) {
             $resultado = $api['resultado'];
-            $this->db->where('id_cliente', (int) $linha->unidade_id)->where('id_produto', ID_PRODUTO_SAXWEB)->update('habilitacoes_produto', array(
+            $this->db->where('id_cliente', (int) $linha->unidade_id)->where('id_produto', (int) $linha->produto_id)->update('habilitacoes_produto', array(
                 'prefixo_banco' => $linha->prefixo,
                 'ip_servidor' => $linha->ip_servidor,
                 'token_api' => (string) $resultado['token_api'],

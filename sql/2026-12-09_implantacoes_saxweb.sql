@@ -4,9 +4,19 @@
 -- Ajuste o nome do banco se for diferente no servidor.
 USE xkeysti1;
 
+-- Flag do cadastro de produto: "Permite instalar o sistema" (S/N). Só nos produtos marcados aparece o botão "Implantar base"
+-- na habilitação da filial (unidades/edit). O SaxWeb (id 3, ID_PRODUTO_SAXWEB) já nasce marcado, para nada mudar para quem usa hoje.
+SET @existe := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'produtos' AND COLUMN_NAME = 'instala_sistema');
+SET @sql := IF(@existe = 0,
+  'ALTER TABLE `produtos` ADD COLUMN `instala_sistema` CHAR(1) NOT NULL DEFAULT ''N'' COMMENT ''S = permite implantar a base do cliente (botão Implantar base)'' AFTER `status`',
+  'SELECT ''produtos.instala_sistema já existe'' AS aviso');
+PREPARE comando FROM @sql; EXECUTE comando; DEALLOCATE PREPARE comando;
+UPDATE `produtos` SET `instala_sistema` = 'S' WHERE `id` = 3 AND `instala_sistema` = 'N';
+
 CREATE TABLE IF NOT EXISTS `implantacoes_saxweb` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
     `unidade_id` INT NOT NULL,
+    `produto_id` INT NOT NULL DEFAULT 0 COMMENT 'produto (flag instala_sistema) cuja habilitação recebe prefixo, IP e token',
     `empresa_id` INT NOT NULL,
     `user_id` INT NULL DEFAULT NULL,
     `api_id` VARCHAR(64) NOT NULL COMMENT 'id da tarefa devolvido pela API',

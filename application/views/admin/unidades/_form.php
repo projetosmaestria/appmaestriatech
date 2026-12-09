@@ -147,7 +147,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <?php foreach ($produtos_app as $produto) { $bloqueado = $produto->status !== 'S'; $saxweb = (int) $produto->id_produto === ID_PRODUTO_SAXWEB; $tem_token = trim((string) $produto->token_api) !== ''; ?>
+                                        <?php foreach ($produtos_app as $produto) { $bloqueado = $produto->status !== 'S'; $saxweb = (int) $produto->id_produto === ID_PRODUTO_SAXWEB; $instala = isset($produto->instala_sistema) && $produto->instala_sistema === 'S'; $tem_token = trim((string) $produto->token_api) !== ''; ?>
                                             <tr class="<?php echo $bloqueado ? 'is-inativo' : 'is-ativo' ?>">
                                                 <td>
                                                     <div class="lista-nome"><?php echo html_escape($produto->nome) ?></div>
@@ -174,11 +174,11 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                                                         </div>
                                                     </td>
                                                 <?php } ?>
-                                                <?php if ($saxweb) { ?>
+                                                <?php if ($saxweb || $instala) { ?>
                                                     <td>
                                                         <input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][prefixo_banco]" value="<?php echo html_escape($produto->prefixo_banco) ?>" class="form-control input-sm" maxlength="50" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>>
-                                                        <?php if ($pode_token && !$bloqueado && trim((string) $produto->prefixo_banco) === '') { ?>
-                                                            <button type="button" class="btn btn-success btn-xs js-implantar-saxweb" style="margin-top: 4px;" title="Cria a base do cliente no SAX Web"><i class="fa fa-database"></i> Implantar base</button>
+                                                        <?php if ($pode_token && $instala && !$bloqueado && trim((string) $produto->prefixo_banco) === '') { ?>
+                                                            <button type="button" class="btn btn-success btn-xs js-implantar-saxweb" style="margin-top: 4px;" data-produto="<?php echo (int) $produto->id_produto ?>" data-nome="<?php echo html_escape($produto->nome) ?>" title="Cria a base do cliente (<?php echo html_escape($produto->nome) ?>)"><i class="fa fa-database"></i> Implantar base</button>
                                                         <?php } ?>
                                                     </td>
                                                     <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][ip_servidor]" value="<?php echo html_escape($produto->ip_servidor) ?>" class="form-control input-sm" maxlength="45" placeholder="127.0.0.1" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
@@ -395,7 +395,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h4 class="modal-title"><i class="fa fa-database"></i> Implantar base do SAX Web</h4>
+                <h4 class="modal-title"><i class="fa fa-database"></i> Implantar base: <span id="impl-produto-nome"></span></h4>
             </div>
             <div class="modal-body">
                 <div id="implantar-form">
@@ -458,6 +458,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
         var modal = $('#modal-implantar');
         var unidadeId = <?php echo (int) $unidade->id ?>;
         var andamentoId = <?php echo !empty($implantacao_andamento) ? (int) $implantacao_andamento : 0 ?>;
+        var produtoId = <?php echo !empty($implantacao_andamento_produto) ? (int) $implantacao_andamento_produto : 0 ?>;
         var timer = null;
         var icones = {aguardando: 'fa-circle-o text-muted', executando: 'fa-spinner fa-spin text-blue', ok: 'fa-check text-green', aviso: 'fa-exclamation-triangle text-yellow', ignorado: 'fa-minus text-muted', erro: 'fa-times text-red'};
         var mostrarErro = function(texto) { $('#impl-erro').text(texto).show(); };
@@ -492,7 +493,9 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
         }
 
         $(document).on('click', '.js-implantar-saxweb', function() {
-            if (andamentoId) { modal.modal('show'); acompanhar(andamentoId); return; }
+            produtoId = $(this).data('produto');
+            $('#impl-produto-nome').text($(this).data('nome'));
+            if (andamentoId && $(this).data('produto') === <?php echo !empty($implantacao_andamento_produto) ? (int) $implantacao_andamento_produto : 0 ?>) { modal.modal('show'); acompanhar(andamentoId); return; }
             $('#impl-erro').hide();
             modal.modal('show');
         });
@@ -502,7 +505,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
             $('#impl-erro').hide();
             btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Enviando...');
             $.post('<?php echo base_url('unidades/implantar_saxweb') ?>', {
-                unidade_id: unidadeId,
+                unidade_id: unidadeId, produto_id: produtoId,
                 prefixo: $('#impl-prefixo').val(), ip: $('#impl-ip').val(), regime: $('#impl-regime').val(),
                 inscricao_estadual: $('#impl-ie').val(), cnae: $('#impl-cnae').val(), codigo_ibge: $('#impl-ibge').val(), complemento: $('#impl-complemento').val(),
                 supervisor_nome: $('#impl-sup-nome').val(), supervisor_email: $('#impl-sup-email').val(), supervisor_apelido: $('#impl-sup-apelido').val(), supervisor_senha: $('#impl-sup-senha').val()
@@ -517,7 +520,11 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
         });
 
         modal.on('hidden.bs.modal', function() { clearInterval(timer); });
-        if (andamentoId) { modal.modal('show'); acompanhar(andamentoId); }
+        if (andamentoId) {
+            $('#impl-produto-nome').text($('.js-implantar-saxweb[data-produto="' + produtoId + '"]').first().data('nome') || '');
+            modal.modal('show');
+            acompanhar(andamentoId);
+        }
     });
 </script>
 <?php } ?>

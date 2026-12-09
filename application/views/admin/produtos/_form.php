@@ -46,6 +46,15 @@ $erro = function ($campo) {
                             </div>
                             <p class="help-block">Produto inativo não aparece para novas habilitações nem na abertura de chamados.</p>
                         </div>
+                        <div class="form-group">
+                            <div class="checkbox">
+                                <label>
+                                    <input type="checkbox" name="instala_sistema" value="S" <?php echo $valores['instala_sistema'] === 'S' ? 'checked' : '' ?>>
+                                    <strong>Permite instalar o sistema</strong> (implantar a base do cliente)
+                                </label>
+                            </div>
+                            <p class="help-block">Marcado, a edição da filial mostra o botão "Implantar base" na habilitação deste produto: cria os bancos do cliente, a empresa e o supervisor pela API.</p>
+                        </div>
                     </div>
                 </div>
                 <div class="box box-primary">

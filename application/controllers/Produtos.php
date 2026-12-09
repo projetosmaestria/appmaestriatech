@@ -113,6 +113,7 @@ class Produtos extends Admin_Controller {
         $this->form_validation->set_rules('aplicacao', 'Aplicação', 'trim|required|max_length[100]');
         $this->form_validation->set_rules('descricao', 'Descrição', 'trim');
         $this->form_validation->set_rules('status', 'Status', 'required|in_list[S,N]');
+        $this->form_validation->set_rules('instala_sistema', 'Permite instalar o sistema', 'in_list[S,N]');
 
         if ($this->input->post() && $this->form_validation->run() == TRUE) {
             $dados = array(
@@ -120,6 +121,7 @@ class Produtos extends Admin_Controller {
                 'aplicacao' => $this->input->post('aplicacao'),
                 'descricao' => (string) $this->input->post('descricao'),
                 'status' => $this->input->post('status'),
+                'instala_sistema' => $this->input->post('instala_sistema') === 'S' ? 'S' : 'N',
             );
             if ($editando) {
                 $dados['data_atualizacao'] = date('Y-m-d H:i:s');
@@ -165,6 +167,7 @@ class Produtos extends Admin_Controller {
         foreach ($campos as $campo) {
             $valores[$campo] = $this->input->post() ? (string) $this->input->post($campo) : ($editando ? (string) $produto->$campo : '');
         }
+        $valores['instala_sistema'] = $this->input->post() ? ($this->input->post('instala_sistema') === 'S' ? 'S' : 'N') : ($editando && isset($produto->instala_sistema) ? $produto->instala_sistema : 'N');
         $valores['status'] = $this->input->post() ? (string) $this->input->post('status') : ($editando ? $produto->status : 'S');
         $this->data['valores'] = $valores;
 
