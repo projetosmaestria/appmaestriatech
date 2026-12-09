@@ -44,9 +44,10 @@ class Implantacao_saxweb {
         $cabecalhos = array('Accept: application/json', 'x-implantacao-token: ' . $this->token);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $metodo);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-        // A API responde 202 na hora e trabalha em segundo plano; o GET também é rápido
-        curl_setopt($ch, CURLOPT_TIMEOUT, 60);
+        // A API responde 202 na hora (confere o servidor de banco antes) e trabalha em segundo plano; o GET também é rápido.
+        // Prazos curtos: se a API não responde, o portal avisa por conta própria antes de o servidor web ou o Cloudflare darem 502.
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
         curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);

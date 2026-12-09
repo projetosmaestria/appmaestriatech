@@ -1,0 +1,14 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/*
+| Implantação de cliente novo (botão "Implantar base" na edição da filial) para a hospedagem, que não usa o .env.
+| Copie este arquivo para application/config/production/implantacao.php no servidor e preencha.
+| O CodeIgniter carrega este arquivo depois de config/implantacao.php, sobrescrevendo os valores.
+| O implantacao.php desta pasta NÃO deve ser versionado (leva o segredo).
+|
+|   implantacao_saxweb_url    endereço da API do SAX Web que tem a rota /implantacao, sem barra no fim (o portal chama URL + /implantacao)
+|   implantacao_saxweb_token  o mesmo valor de IMPLANTACAO_TOKEN no .env da API (vai no header x-implantacao-token)
+*/
+$config['implantacao_saxweb_url'] = 'https://api.maestriatech.com.br';
+$config['implantacao_saxweb_token'] = '';

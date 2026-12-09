@@ -34,3 +34,12 @@ CREATE TABLE IF NOT EXISTS `implantacoes_saxweb` (
     KEY `idx_implantacoes_saxweb_unidade` (`unidade_id`, `situacao`),
     KEY `idx_implantacoes_saxweb_prefixo` (`prefixo`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+-- Quem aplicou a primeira versão deste script (sem produto_id) roda de novo: o CREATE TABLE acima não altera tabela existente.
+SET @existe := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'implantacoes_saxweb' AND COLUMN_NAME = 'produto_id');
+SET @sql := IF(@existe = 0,
+  'ALTER TABLE `implantacoes_saxweb` ADD COLUMN `produto_id` INT NOT NULL DEFAULT 0 COMMENT ''produto (flag instala_sistema) cuja habilitação recebe prefixo, IP e token'' AFTER `unidade_id`',
+  'SELECT ''implantacoes_saxweb.produto_id já existe'' AS aviso');
+PREPARE comando FROM @sql; EXECUTE comando; DEALLOCATE PREPARE comando;
+-- Tentativas gravadas antes da coluna eram todas do SaxWeb (id 3)
+UPDATE `implantacoes_saxweb` SET `produto_id` = 3 WHERE `produto_id` = 0;

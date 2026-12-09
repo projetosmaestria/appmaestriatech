@@ -4,6 +4,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 /*
 | Implantação de cliente novo no SAX Web (rota POST /implantacao do saxweb-api).
 | Defina as variáveis de ambiente do servidor; o segredo nunca deve ser versionado.
+| Hospedagem sem variáveis de ambiente: use application/config/production/implantacao.php (modelo: implantacao.php.example).
 |
 |   IMPLANTACAO_SAXWEB_URL    endereço da API que cria as bases (ex.: https://api.maestriatech.com.br), sem barra no fim
 |   IMPLANTACAO_SAXWEB_TOKEN  o mesmo valor de IMPLANTACAO_TOKEN no .env da API (enviado no header x-implantacao-token)
