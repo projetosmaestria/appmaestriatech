@@ -132,7 +132,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                     <div class="box box-primary">
                         <div class="box-header with-border">
                             <h3 class="box-title"><span class="step-number">4</span>Dados do APP / API</h3>
-                            <span class="box-subtitle">Configuração de acesso ao ERP e à API única (https://api.maestriatech.com.br): no produto Maestria, informe o prefixo do banco e gere o token da unidade. Só produtos ativos podem ser alterados.</span>
+                            <span class="box-subtitle">Configuração de acesso ao ERP e à API única (https://api.maestriatech.com.br): no produto do sistema (marcado em Produtos), informe o prefixo do banco e gere o token da unidade. Só produtos ativos podem ser alterados.</span>
                         </div>
                         <div class="box-body table-responsive no-padding">
                             <?php if ($produtos_app) { $pode_token = !empty($pode_ver_token_api); ?>
@@ -147,14 +147,14 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <?php foreach ($produtos_app as $produto) { $bloqueado = $produto->status !== 'S'; $saxweb = (int) $produto->id_produto === ID_PRODUTO_SAXWEB; $instala = isset($produto->instala_sistema) && $produto->instala_sistema === 'S'; $tem_token = trim((string) $produto->token_api) !== ''; ?>
+                                        <?php foreach ($produtos_app as $produto) { $bloqueado = $produto->status !== 'S'; $instala = isset($produto->instala_sistema) && $produto->instala_sistema === 'S'; $tem_token = trim((string) $produto->token_api) !== ''; ?>
                                             <tr class="<?php echo $bloqueado ? 'is-inativo' : 'is-ativo' ?>">
                                                 <td>
                                                     <div class="lista-nome"><?php echo html_escape($produto->nome) ?></div>
                                                     <div class="lista-detalhe"><?php echo $bloqueado ? 'Desabilitado' : 'Até ' . date('d/m/Y', strtotime($produto->periodo_fim)) ?></div>
                                                 </td>
                                                 <td>
-                                                    <?php if ($saxweb) { ?>
+                                                    <?php if ($instala) { ?>
                                                         <span class="text-muted small">https://api.maestriatech.com.br</span>
                                                         <div class="lista-detalhe">API única</div>
                                                     <?php } else { ?>
@@ -174,7 +174,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                                                         </div>
                                                     </td>
                                                 <?php } ?>
-                                                <?php if ($saxweb || $instala) { ?>
+                                                <?php if ($instala) { ?>
                                                     <td>
                                                         <input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][prefixo_banco]" value="<?php echo html_escape($produto->prefixo_banco) ?>" class="form-control input-sm" maxlength="50" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>>
                                                         <?php if ($pode_token && $instala && !$bloqueado && trim((string) $produto->prefixo_banco) === '') { ?>

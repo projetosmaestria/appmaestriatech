@@ -53,7 +53,7 @@ $erro = function ($campo) {
                                     <strong>Permite instalar o sistema</strong> (implantar a base do cliente)
                                 </label>
                             </div>
-                            <p class="help-block">Marcado, a edição da filial mostra o botão "Implantar base" na habilitação deste produto: cria os bancos do cliente, a empresa e o supervisor pela API.</p>
+                            <p class="help-block">Só um produto pode ser o do sistema: marcar este tira a marca do atual (e o atual não pode ser desmarcado sem marcar outro). É a habilitação deste produto que o login e o app consultam (prefixo do banco, IP e token da API). Marcado, a edição da filial mostra o botão "Implantar base" nela: cria os bancos do cliente, a empresa e o supervisor pela API.</p>
                         </div>
                     </div>
                 </div>

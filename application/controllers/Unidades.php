@@ -818,7 +818,7 @@ class Unidades extends Admin_Controller {
                     if (is_array($produtos_post)) {
                         foreach ($produtos_post as $id_produto => $campos) {
                             $update_hp = array();
-                            $eh_maestria = (int) $id_produto === ID_PRODUTO_SAXWEB || in_array((int) $id_produto, $instalaveis, true);
+                            $eh_maestria = in_array((int) $id_produto, $instalaveis, true);
                             if (!$eh_maestria && isset($campos['url_node'])) {
                                 $update_hp['url_node'] = trim((string) $campos['url_node']);
                             }

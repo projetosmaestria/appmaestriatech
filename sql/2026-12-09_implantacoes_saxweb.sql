@@ -5,13 +5,20 @@
 USE xkeysti1;
 
 -- Flag do cadastro de produto: "Permite instalar o sistema" (S/N). Só nos produtos marcados aparece o botão "Implantar base"
--- na habilitação da filial (unidades/edit). O SaxWeb (id 3, ID_PRODUTO_SAXWEB) já nasce marcado, para nada mudar para quem usa hoje.
+-- na habilitação da filial (unidades/edit). Só UM produto pode ter a marca: é o produto do sistema, cuja habilitação o login e o app consultam.
 SET @existe := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'produtos' AND COLUMN_NAME = 'instala_sistema');
 SET @sql := IF(@existe = 0,
   'ALTER TABLE `produtos` ADD COLUMN `instala_sistema` CHAR(1) NOT NULL DEFAULT ''N'' COMMENT ''S = permite implantar a base do cliente (botão Implantar base)'' AFTER `status`',
   'SELECT ''produtos.instala_sistema já existe'' AS aviso');
 PREPARE comando FROM @sql; EXECUTE comando; DEALLOCATE PREPARE comando;
-UPDATE `produtos` SET `instala_sistema` = 'S' WHERE `id` = 3 AND `instala_sistema` = 'N';
+-- Deixa exatamente um marcado, sem id fixo: o que já está marcado; havendo mais de um (ou nenhum), o que tem mais habilitações ativas com
+-- prefixo do banco e token (o que a API usa hoje), e o menor id no empate. Pode rodar de novo: mantém o marcado.
+SET @sistema := (SELECT t.id FROM (
+    SELECT p.id, p.instala_sistema, COUNT(hp.id) AS usos FROM `produtos` p
+    LEFT JOIN `habilitacoes_produto` hp ON hp.id_produto = p.id AND hp.status = 'S' AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
+    GROUP BY p.id, p.instala_sistema) t
+  ORDER BY (t.instala_sistema = 'S') DESC, t.usos DESC, t.id LIMIT 1);
+UPDATE `produtos` SET `instala_sistema` = IF(`id` = @sistema, 'S', 'N') WHERE `instala_sistema` = 'S' OR `id` = @sistema;
 
 CREATE TABLE IF NOT EXISTS `implantacoes_saxweb` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -41,5 +48,5 @@ SET @sql := IF(@existe = 0,
   'ALTER TABLE `implantacoes_saxweb` ADD COLUMN `produto_id` INT NOT NULL DEFAULT 0 COMMENT ''produto (flag instala_sistema) cuja habilitação recebe prefixo, IP e token'' AFTER `unidade_id`',
   'SELECT ''implantacoes_saxweb.produto_id já existe'' AS aviso');
 PREPARE comando FROM @sql; EXECUTE comando; DEALLOCATE PREPARE comando;
--- Tentativas gravadas antes da coluna eram todas do SaxWeb (id 3)
-UPDATE `implantacoes_saxweb` SET `produto_id` = 3 WHERE `produto_id` = 0;
+-- Tentativas gravadas antes da coluna eram todas do produto do sistema
+UPDATE `implantacoes_saxweb` SET `produto_id` = @sistema WHERE `produto_id` = 0 AND @sistema IS NOT NULL;

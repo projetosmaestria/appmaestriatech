@@ -24,7 +24,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  */
 class Maestriaerp_app extends CI_Controller {
 
-    const ID_PRODUTO = ID_PRODUTO_SAXWEB;
     const URL_API_PADRAO = 'https://api.maestriatech.com.br';
     const IP_BANCO_PADRAO = '127.0.0.1';
     // Consultas por IP a cada JANELA_SEGUNDOS: descoberta e banco, e empresas (que confere senha)
@@ -43,10 +42,29 @@ class Maestriaerp_app extends CI_Controller {
         3, // desenvolvedor
     );
 
+    // Produto do sistema (cache da requisição): ver produto_id()
+    private $produto_sistema = null;
+
     public function __construct()
     {
         parent::__construct();
         $this->load->database();
+    }
+
+    /**
+     * Produto do sistema: o ÚNICO marcado em Produtos > "Permite instalar o sistema" (produtos.instala_sistema = 'S').
+     * Todos os endpoints leem a habilitação (prefixo do banco e token_api) deste produto. 0 = nenhum marcado: nada é encontrado.
+     */
+    private function produto_id()
+    {
+        if ($this->produto_sistema === null) {
+            $linha = $this->db->select('id')->where('instala_sistema', 'S')->order_by('id')->limit(1)->get('produtos')->row();
+            $this->produto_sistema = $linha ? (int) $linha->id : 0;
+            if ($this->produto_sistema === 0) {
+                log_message('error', 'Maestriaerp_app: nenhum produto marcado como sistema (Produtos > Permite instalar o sistema).');
+            }
+        }
+        return $this->produto_sistema;
     }
 
     /**
@@ -68,7 +86,7 @@ class Maestriaerp_app extends CI_Controller {
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
-            array(self::ID_PRODUTO, $cnpj))->row();
+            array($this->produto_id(), $cnpj))->row();
 
         if (!$cliente) {
             $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem prefixo do banco e token da API cadastrados.'), 404);
@@ -102,7 +120,7 @@ class Maestriaerp_app extends CI_Controller {
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
-            array(self::ID_PRODUTO, $cnpj))->row();
+            array($this->produto_id(), $cnpj))->row();
 
         if (!$cliente) {
             $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem prefixo do banco e token da API cadastrados.'), 404);
@@ -167,7 +185,7 @@ class Maestriaerp_app extends CI_Controller {
                     AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE TRIM(u.cnpj) <> ''
                 ORDER BY hp.id DESC",
-            array(self::ID_PRODUTO))->result();
+            array($this->produto_id()))->result();
 
         $empresas = array();
         foreach ($linhas as $linha) {
@@ -264,7 +282,7 @@ class Maestriaerp_app extends CI_Controller {
                     AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
                 WHERE uu.user_id = ? AND TRIM(u.cnpj) <> ''
                 ORDER BY hp.id DESC",
-            array(self::ID_PRODUTO, (int) $usuario->id))->result();
+            array($this->produto_id(), (int) $usuario->id))->result();
 
         $empresas = array();
         foreach ($linhas as $linha) {
@@ -313,7 +331,7 @@ class Maestriaerp_app extends CI_Controller {
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
-            array(self::ID_PRODUTO, $cnpj))->row();
+            array($this->produto_id(), $cnpj))->row();
 
         if (!$habilitacao || trim((string) $habilitacao->token_api) === '' || $token === '' || !hash_equals(trim((string) $habilitacao->token_api), $token)) {
             $this->responder_json(array('erro' => true, 'msg' => 'Token inválido para este CNPJ.'), 401);

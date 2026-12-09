@@ -123,7 +123,15 @@ class Produtos extends Admin_Controller {
                 'status' => $this->input->post('status'),
                 'instala_sistema' => $this->input->post('instala_sistema') === 'S' ? 'S' : 'N',
             );
-            if ($editando) {
+            // Só um produto é o do sistema (o login e o app leem a habilitação dele). Desmarcar o único deixaria o login sem produto:
+            // para trocar, marca-se o outro, e a marca sai deste sozinha.
+            $trava = '';
+            if ($editando && $dados['instala_sistema'] !== 'S' && isset($produto->instala_sistema) && $produto->instala_sistema === 'S') {
+                $trava = 'Este é o produto do sistema. Para trocar, marque "Permite instalar o sistema" em outro produto: a marca sai deste automaticamente.';
+            }
+            if ($trava !== '') {
+                $ok = FALSE;
+            } elseif ($editando) {
                 $dados['data_atualizacao'] = date('Y-m-d H:i:s');
                 $dados['atualizado_por'] = $this->session->userdata('user_id');
                 $ok = $this->produtos_model->update($produto->id, $dados);
@@ -134,10 +142,18 @@ class Produtos extends Admin_Controller {
                 $ok = $this->produtos_model->create($dados);
             }
             if ($ok) {
-                $this->session->set_flashdata('message', show_alert_success('Produto "' . html_escape($dados['nome']) . '" ' . ($editando ? 'atualizado.' : 'criado.')));
+                $aviso_troca = '';
+                if ($dados['instala_sistema'] === 'S') {
+                    $id_sistema = $editando ? (int) $produto->id : (int) $ok;
+                    $this->db->where('id !=', $id_sistema)->where('instala_sistema', 'S')->update('produtos', array('instala_sistema' => 'N'));
+                    if ($this->db->affected_rows() > 0) {
+                        $aviso_troca = ' A marca "Permite instalar o sistema" saiu do produto anterior: só um produto é o do sistema.';
+                    }
+                }
+                $this->session->set_flashdata('message', show_alert_success('Produto "' . html_escape($dados['nome']) . '" ' . ($editando ? 'atualizado.' : 'criado.') . $aviso_troca));
                 redirect('produtos', 'refresh');
             }
-            $this->data['message'] = show_alert_error($this->produtos_model->errors() ? $this->produtos_model->errors() : 'Não foi possível salvar o produto.');
+            $this->data['message'] = show_alert_error($trava !== '' ? $trava : ($this->produtos_model->errors() ? $this->produtos_model->errors() : 'Não foi possível salvar o produto.'));
         } elseif ($this->input->post()) {
             $this->data['message'] = show_alert_error(validation_errors());
         }
