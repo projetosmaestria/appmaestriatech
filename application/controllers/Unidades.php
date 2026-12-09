@@ -920,6 +920,10 @@ class Unidades extends Admin_Controller {
         $this->data['numeros'] = $numeros;
         $this->data['produtos_app'] = $produtos_app;
         $this->data['pode_ver_token_api'] = $pode_ver_token;
+        $andamento = $editando ? $this->db->select('id')->where('unidade_id', (int) $unidade->id)->where('empresa_id', (int) $this->session->userdata('empresa_id'))
+            ->group_start()->where_in('situacao', array('aguardando', 'executando'))->or_group_start()->where('situacao', 'concluido')->where('aplicada_em IS NULL', null, false)->group_end()->group_end()
+            ->where('created_at >=', date('Y-m-d H:i:s', time() - 12 * 3600))->order_by('id', 'DESC')->limit(1)->get('implantacoes_saxweb')->row() : null;
+        $this->data['implantacao_andamento'] = $andamento ? (int) $andamento->id : 0;
         $this->data['integracoes'] = $integracoes;
         $this->data['caracteristicas'] = $this->unidades_model->get_caracteristicas()->result();
         $this->data['ufs'] = get_uf();
@@ -1020,6 +1024,197 @@ class Unidades extends Admin_Controller {
         ));
 
         $this->output->set_status_header(200)->set_output(json_encode(array('ok' => true, 'token' => $token)));
+    }
+
+    /**
+     * Resposta JSON padrão das ações de implantação.
+     */
+    private function resposta_implantacao($status, $dados)
+    {
+        $this->output->set_content_type('application/json')->set_status_header($status)->set_output(json_encode($dados));
+    }
+
+    /**
+     * POST unidades/implantar_saxweb
+     * Pede ao saxweb-api (POST /implantacao) para criar a base do cliente com o prefixo informado, cadastrar a empresa e o supervisor.
+     * Restrito a administradores e desenvolvedores. A senha provisória do supervisor só passa por aqui: não é gravada nem registrada.
+     */
+    public function implantar_saxweb()
+    {
+        if ($this->input->method() !== 'post') {
+            return $this->resposta_implantacao(405, array('ok' => false, 'mensagem' => 'Método não permitido.'));
+        }
+        if (!$this->pode_gerenciar_token_api()) {
+            return $this->resposta_implantacao(403, array('ok' => false, 'mensagem' => 'Apenas administradores e desenvolvedores podem implantar uma base.'));
+        }
+        $unidade = $this->unidade_da_empresa($this->input->post('unidade_id'));
+        if (!$unidade) {
+            return $this->resposta_implantacao(404, array('ok' => false, 'mensagem' => 'Filial não encontrada.'));
+        }
+        if ($unidade->tipo !== 'J' || preg_replace('/\D/', '', (string) $unidade->cnpj) === '') {
+            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'A implantação exige uma filial pessoa jurídica com CNPJ.'));
+        }
+
+        $habilitacao = $this->db->where('id_cliente', (int) $unidade->id)->where('id_produto', ID_PRODUTO_SAXWEB)->order_by('id', 'DESC')->get('habilitacoes_produto')->row();
+        if (!$habilitacao || $habilitacao->status !== 'S') {
+            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'A filial não tem o produto SAX Web habilitado e ativo.'));
+        }
+        if (trim((string) $habilitacao->prefixo_banco) !== '') {
+            return $this->resposta_implantacao(409, array('ok' => false, 'mensagem' => 'Esta filial já tem prefixo de banco (' . $habilitacao->prefixo_banco . '): a base já foi implantada.'));
+        }
+        $andamento = $this->db->where('unidade_id', (int) $unidade->id)->where_in('situacao', array('aguardando', 'executando'))
+            ->where('created_at >=', date('Y-m-d H:i:s', time() - 12 * 3600))->get('implantacoes_saxweb')->row();
+        if ($andamento) {
+            return $this->resposta_implantacao(409, array('ok' => false, 'mensagem' => 'Já existe uma implantação em andamento para esta filial.', 'implantacao_id' => (int) $andamento->id));
+        }
+
+        $prefixo = strtolower(trim((string) $this->input->post('prefixo')));
+        $ip = trim((string) $this->input->post('ip'));
+        $regime = strtoupper(trim((string) $this->input->post('regime')));
+        $nome = trim((string) $this->input->post('supervisor_nome'));
+        $email = trim((string) $this->input->post('supervisor_email'));
+        $apelido = strtoupper(trim((string) $this->input->post('supervisor_apelido')));
+        $senha = (string) $this->input->post('supervisor_senha');
+        $erros = array();
+        if (!preg_match('/^[a-z][a-z0-9_]{1,29}$/', $prefixo)) { $erros[] = 'Prefixo: minúsculas, números e _, começando por letra (2 a 30).'; }
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) { $erros[] = 'IP do servidor de banco inválido.'; }
+        if (!in_array($regime, array('S', 'N'), true)) { $erros[] = 'Informe o regime tributário (Simples Nacional ou regime normal).'; }
+        if ($nome === '' || strlen($nome) > 50) { $erros[] = 'Nome do supervisor obrigatório (até 50 caracteres).'; }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 50) { $erros[] = 'E-mail do supervisor inválido.'; }
+        if ($apelido !== '' && !preg_match('/^[A-Z0-9._-]{3,20}$/', $apelido)) { $erros[] = 'Login do supervisor: 3 a 20 caracteres (letras, números, ponto, _ e -).'; }
+        if (strlen($senha) < 8 || !preg_match('/[A-Za-z]/', $senha) || !preg_match('/\d/', $senha)) { $erros[] = 'Senha provisória: mínimo de 8 caracteres, com letras e números.'; }
+        $ibge = preg_replace('/\D/', '', (string) $this->input->post('codigo_ibge'));
+        if ($ibge !== '' && strlen($ibge) !== 7) { $erros[] = 'Código IBGE do município deve ter 7 dígitos.'; }
+        if ($erros) {
+            return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => implode(' ', $erros), 'erros' => $erros));
+        }
+        $em_uso = $this->db->where('prefixo_banco', $prefixo)->where('id_produto', ID_PRODUTO_SAXWEB)->count_all_results('habilitacoes_produto');
+        if ($em_uso > 0) {
+            return $this->resposta_implantacao(409, array('ok' => false, 'mensagem' => 'O prefixo "' . $prefixo . '" já é de outra filial.'));
+        }
+
+        $this->load->library('implantacao_saxweb');
+        $corpo = array(
+            'prefixo' => $prefixo,
+            'ip' => $ip,
+            'pacotes' => array('comercio'),
+            'empresa' => array(
+                'cnpj' => $unidade->cnpj,
+                'razao_social' => $unidade->razao_social,
+                'nome_fantasia' => $unidade->unidade,
+                'inscricao_estadual' => trim((string) $this->input->post('inscricao_estadual')),
+                'regime_tributario' => $regime,
+                'cnae' => trim((string) $this->input->post('cnae')),
+                'telefone' => $unidade->telefone1,
+                'email' => $unidade->email,
+                'site' => $unidade->site,
+                'endereco' => array(
+                    'cep' => $unidade->cep, 'logradouro' => $unidade->rua, 'numero' => $unidade->numero,
+                    'complemento' => trim((string) $this->input->post('complemento')),
+                    'bairro' => $unidade->bairro, 'cidade' => $unidade->cidade, 'uf' => $unidade->uf, 'codigo_ibge' => $ibge,
+                ),
+            ),
+            'supervisor' => array('nome' => $nome, 'email' => $email, 'apelido' => $apelido, 'senha' => $senha),
+        );
+        $r = $this->implantacao_saxweb->iniciar($corpo);
+        unset($corpo, $senha);
+
+        if ($r['erro'] !== '') {
+            return $this->resposta_implantacao(502, array('ok' => false, 'mensagem' => $r['erro']));
+        }
+        $mensagem_api = isset($r['corpo']['message']) ? $r['corpo']['message'] : '';
+        if ($r['status'] !== 202 || empty($r['corpo']['id'])) {
+            $mapa = array(
+                401 => 'A API recusou o segredo de implantação deste portal. Confira IMPLANTACAO_SAXWEB_TOKEN.',
+                403 => $mensagem_api ?: 'O servidor de banco informado não está liberado na API.',
+                409 => $mensagem_api ?: 'O prefixo já existe no servidor ou há outra implantação em andamento.',
+                422 => $mensagem_api ?: 'A API recusou os dados.',
+                429 => 'A API bloqueou temporariamente este portal (muitas tentativas).',
+                503 => $mensagem_api ?: 'A implantação está desligada na API ou a base modelo não está pronta.',
+            );
+            $texto = isset($mapa[$r['status']]) ? $mapa[$r['status']] : 'A API respondeu com erro (' . $r['status'] . ').';
+            $retorno = array('ok' => false, 'mensagem' => $texto);
+            if (!empty($r['corpo']['erros']) && is_array($r['corpo']['erros'])) { $retorno['erros'] = $r['corpo']['erros']; $retorno['mensagem'] .= ' ' . implode(' ', $r['corpo']['erros']); }
+            return $this->resposta_implantacao($r['status'] === 422 || $r['status'] === 409 || $r['status'] === 403 ? $r['status'] : 502, $retorno);
+        }
+
+        $agora = date('Y-m-d H:i:s');
+        $this->db->insert('implantacoes_saxweb', array(
+            'unidade_id' => (int) $unidade->id,
+            'empresa_id' => (int) $this->session->userdata('empresa_id'),
+            'user_id' => (int) $this->session->userdata('user_id') ?: null,
+            'api_id' => (string) $r['corpo']['id'],
+            'prefixo' => $prefixo,
+            'ip_servidor' => $ip,
+            'situacao' => 'aguardando',
+            'created_at' => $agora,
+            'updated_at' => $agora,
+        ));
+        return $this->resposta_implantacao(200, array('ok' => true, 'implantacao_id' => (int) $this->db->insert_id()));
+    }
+
+    /**
+     * GET unidades/implantacao_saxweb_status/<id da implantação no portal>
+     * Consulta o andamento na API. Quando conclui, grava prefixo, IP e token da API na habilitação do SAX Web (uma vez só).
+     */
+    public function implantacao_saxweb_status($id = null)
+    {
+        if (!$this->pode_gerenciar_token_api()) {
+            return $this->resposta_implantacao(403, array('ok' => false, 'mensagem' => 'Sem permissão.'));
+        }
+        $linha = $this->db->where('id', (int) $id)->where('empresa_id', (int) $this->session->userdata('empresa_id'))->get('implantacoes_saxweb')->row();
+        if (!$linha) {
+            return $this->resposta_implantacao(404, array('ok' => false, 'mensagem' => 'Implantação não encontrada.'));
+        }
+        $saida = array('ok' => true, 'situacao' => $linha->situacao, 'etapas' => array(), 'avisos' => array(), 'erro' => $linha->erro, 'login' => $linha->login_supervisor, 'aplicada' => $linha->aplicada_em !== null, 'prefixo' => $linha->prefixo);
+
+        $final = in_array($linha->situacao, array('concluido', 'erro'), true) && ($linha->situacao === 'erro' || $linha->aplicada_em !== null);
+        if ($final) {
+            return $this->resposta_implantacao(200, $saida);
+        }
+
+        $this->load->library('implantacao_saxweb');
+        $r = $this->implantacao_saxweb->situacao($linha->api_id);
+        if ($r['erro'] !== '') {
+            // Falha de rede passageira: o andamento continua na API, a tela tenta de novo
+            $saida['aviso_rede'] = $r['erro'];
+            return $this->resposta_implantacao(200, $saida);
+        }
+        $agora = date('Y-m-d H:i:s');
+        if ($r['status'] === 404) {
+            $this->db->where('id', (int) $linha->id)->update('implantacoes_saxweb', array('situacao' => 'erro', 'erro' => 'A API não tem mais o andamento desta implantação (foi reiniciada ou passou de 12 horas). Confira se a base foi criada no servidor.', 'updated_at' => $agora));
+            $saida['situacao'] = 'erro';
+            $saida['erro'] = 'A API não tem mais o andamento desta implantação (foi reiniciada ou passou de 12 horas). Confira se a base foi criada no servidor.';
+            return $this->resposta_implantacao(200, $saida);
+        }
+        if ($r['status'] !== 200 || !is_array($r['corpo'])) {
+            $saida['aviso_rede'] = 'A API respondeu com erro (' . $r['status'] . ').';
+            return $this->resposta_implantacao(200, $saida);
+        }
+
+        $api = $r['corpo'];
+        $saida['situacao'] = isset($api['situacao']) ? $api['situacao'] : $linha->situacao;
+        $saida['etapas'] = isset($api['etapas']) && is_array($api['etapas']) ? $api['etapas'] : array();
+        $saida['avisos'] = isset($api['avisos']) && is_array($api['avisos']) ? $api['avisos'] : array();
+        $saida['erro'] = isset($api['erro']) && $api['erro'] ? (string) $api['erro'] : '';
+        $atualiza = array('situacao' => $saida['situacao'], 'etapa' => substr(isset($api['atual']) ? (string) $api['atual'] : '', 0, 120), 'erro' => substr($saida['erro'], 0, 500), 'updated_at' => $agora);
+
+        if ($saida['situacao'] === 'concluido' && !empty($api['resultado']['token_api'])) {
+            $resultado = $api['resultado'];
+            $this->db->where('id_cliente', (int) $linha->unidade_id)->where('id_produto', ID_PRODUTO_SAXWEB)->update('habilitacoes_produto', array(
+                'prefixo_banco' => $linha->prefixo,
+                'ip_servidor' => $linha->ip_servidor,
+                'token_api' => (string) $resultado['token_api'],
+                'data_atualizacao' => $agora,
+                'atualizado_por' => (int) $this->session->userdata('user_id') ?: null,
+            ));
+            $atualiza['aplicada_em'] = $agora;
+            $atualiza['login_supervisor'] = substr(isset($resultado['supervisor']['login']) ? (string) $resultado['supervisor']['login'] : '', 0, 20);
+            $saida['aplicada'] = true;
+            $saida['login'] = $atualiza['login_supervisor'];
+        }
+        $this->db->where('id', (int) $linha->id)->update('implantacoes_saxweb', $atualiza);
+        return $this->resposta_implantacao(200, $saida);
     }
 
 	public function buscar_endereco() {

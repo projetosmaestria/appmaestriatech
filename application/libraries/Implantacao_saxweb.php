@@ -1,0 +1,69 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Cliente da rota de implantação do saxweb-api (POST /implantacao e GET /implantacao/:id).
+ * Autentica com o segredo de serviço no header x-implantacao-token. Nunca registra o corpo enviado (leva a senha do supervisor).
+ */
+class Implantacao_saxweb {
+
+    private $url;
+    private $token;
+
+    public function __construct()
+    {
+        $CI =& get_instance();
+        $CI->config->load('implantacao', true);
+        $this->url = (string) $CI->config->item('implantacao_saxweb_url', 'implantacao');
+        $this->token = (string) $CI->config->item('implantacao_saxweb_token', 'implantacao');
+    }
+
+    public function configurada()
+    {
+        return $this->url !== '' && $this->token !== '';
+    }
+
+    /** Inicia a implantação. Devolve array('status' => código HTTP, 'corpo' => array|null, 'erro' => texto de falha de rede). */
+    public function iniciar(array $dados)
+    {
+        return $this->chamar('POST', '/implantacao', $dados);
+    }
+
+    /** Andamento da implantação (id devolvido por iniciar). */
+    public function situacao($api_id)
+    {
+        return $this->chamar('GET', '/implantacao/' . rawurlencode((string) $api_id), null);
+    }
+
+    private function chamar($metodo, $caminho, $dados)
+    {
+        if (!$this->configurada()) {
+            return array('status' => 0, 'corpo' => null, 'erro' => 'A implantação não está configurada neste portal (IMPLANTACAO_SAXWEB_URL e IMPLANTACAO_SAXWEB_TOKEN).');
+        }
+        $ch = curl_init($this->url . $caminho);
+        $cabecalhos = array('Accept: application/json', 'x-implantacao-token: ' . $this->token);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $metodo);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        // A API responde 202 na hora e trabalha em segundo plano; o GET também é rápido
+        curl_setopt($ch, CURLOPT_TIMEOUT, 60);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+        if ($dados !== null) {
+            $cabecalhos[] = 'Content-Type: application/json';
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($dados));
+        }
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $cabecalhos);
+        $resposta = curl_exec($ch);
+        $erro = $resposta === false ? curl_error($ch) : '';
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($resposta === false) {
+            return array('status' => 0, 'corpo' => null, 'erro' => 'Não foi possível falar com a API: ' . $erro);
+        }
+        $corpo = json_decode($resposta, true);
+        return array('status' => $status, 'corpo' => is_array($corpo) ? $corpo : null, 'erro' => '');
+    }
+}

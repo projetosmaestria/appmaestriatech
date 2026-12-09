@@ -175,7 +175,12 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                                                     </td>
                                                 <?php } ?>
                                                 <?php if ($saxweb) { ?>
-                                                    <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][prefixo_banco]" value="<?php echo html_escape($produto->prefixo_banco) ?>" class="form-control input-sm" maxlength="50" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
+                                                    <td>
+                                                        <input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][prefixo_banco]" value="<?php echo html_escape($produto->prefixo_banco) ?>" class="form-control input-sm" maxlength="50" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>>
+                                                        <?php if ($pode_token && !$bloqueado && trim((string) $produto->prefixo_banco) === '') { ?>
+                                                            <button type="button" class="btn btn-success btn-xs js-implantar-saxweb" style="margin-top: 4px;" title="Cria a base do cliente no SAX Web"><i class="fa fa-database"></i> Implantar base</button>
+                                                        <?php } ?>
+                                                    </td>
                                                     <td><input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][ip_servidor]" value="<?php echo html_escape($produto->ip_servidor) ?>" class="form-control input-sm" maxlength="45" placeholder="127.0.0.1" autocomplete="off" <?php echo $bloqueado ? 'disabled' : '' ?>></td>
                                                 <?php } else { ?>
                                                     <td class="text-muted">—</td>
@@ -385,6 +390,137 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
         atualizar();
     });
 </script>
+<?php if ($editando && !empty($pode_ver_token_api)) { ?>
+<div class="modal fade" id="modal-implantar" tabindex="-1" role="dialog" data-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h4 class="modal-title"><i class="fa fa-database"></i> Implantar base do SAX Web</h4>
+            </div>
+            <div class="modal-body">
+                <div id="implantar-form">
+                    <p class="text-muted small">Cria os bancos do cliente no servidor informado, cadastra a empresa (dados desta filial) e o supervisor, e grava o prefixo, o IP e o token da API na habilitação. Não pode ser desfeito por aqui.</p>
+                    <div class="row">
+                        <div class="col-sm-6 form-group"><label for="impl-prefixo">Prefixo do banco <span class="text-red">*</span></label>
+                            <input type="text" id="impl-prefixo" class="form-control" maxlength="30" placeholder="ex.: clientenovo" autocomplete="off">
+                            <p class="help-block small">Minúsculas, números e _ (os bancos viram prefixo_principal etc.).</p></div>
+                        <div class="col-sm-6 form-group"><label for="impl-ip">IP do servidor de banco <span class="text-red">*</span></label>
+                            <input type="text" id="impl-ip" class="form-control" maxlength="45" placeholder="192.168.0.10" autocomplete="off"></div>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-4 form-group"><label for="impl-regime">Regime tributário <span class="text-red">*</span></label>
+                            <select id="impl-regime" class="form-control"><option value=""></option><option value="S">Simples Nacional</option><option value="N">Regime normal (Presumido/Real)</option></select></div>
+                        <div class="col-sm-4 form-group"><label for="impl-ie">Inscrição estadual</label>
+                            <input type="text" id="impl-ie" class="form-control" maxlength="20" autocomplete="off"></div>
+                        <div class="col-sm-4 form-group"><label for="impl-cnae">CNAE</label>
+                            <input type="text" id="impl-cnae" class="form-control" maxlength="12" autocomplete="off"></div>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-4 form-group"><label for="impl-ibge">Código IBGE do município</label>
+                            <input type="text" id="impl-ibge" class="form-control" maxlength="7" inputmode="numeric" autocomplete="off"></div>
+                        <div class="col-sm-8 form-group"><label for="impl-complemento">Complemento do endereço</label>
+                            <input type="text" id="impl-complemento" class="form-control" maxlength="60" autocomplete="off"></div>
+                    </div>
+                    <h5><strong>Supervisor</strong> <small>(primeiro usuário da empresa)</small></h5>
+                    <div class="row">
+                        <div class="col-sm-6 form-group"><label for="impl-sup-nome">Nome <span class="text-red">*</span></label>
+                            <input type="text" id="impl-sup-nome" class="form-control" maxlength="50" autocomplete="off"></div>
+                        <div class="col-sm-6 form-group"><label for="impl-sup-email">E-mail <span class="text-red">*</span></label>
+                            <input type="email" id="impl-sup-email" class="form-control" maxlength="50" autocomplete="off"></div>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-6 form-group"><label for="impl-sup-apelido">Login (opcional)</label>
+                            <input type="text" id="impl-sup-apelido" class="form-control" maxlength="20" autocomplete="off">
+                            <p class="help-block small">Em branco: a parte do e-mail antes do @.</p></div>
+                        <div class="col-sm-6 form-group"><label for="impl-sup-senha">Senha provisória <span class="text-red">*</span></label>
+                            <input type="password" id="impl-sup-senha" class="form-control" autocomplete="new-password">
+                            <p class="help-block small">Mínimo de 8 caracteres, com letras e números. O supervisor troca no primeiro acesso.</p></div>
+                    </div>
+                    <div class="alert alert-danger" id="impl-erro" style="display:none;"></div>
+                </div>
+                <div id="implantar-andamento" style="display:none;">
+                    <p><strong id="impl-situacao">Aguardando...</strong></p>
+                    <ul class="list-unstyled" id="impl-etapas"></ul>
+                    <div class="alert alert-warning" id="impl-avisos" style="display:none;"></div>
+                    <div class="alert alert-danger" id="impl-falha" style="display:none;"></div>
+                    <div class="alert alert-success" id="impl-sucesso" style="display:none;"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" id="impl-fechar" data-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="impl-iniciar"><i class="fa fa-play"></i> Implantar</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script type="text/javascript">
+    window.addEventListener('load', function() {
+        var modal = $('#modal-implantar');
+        var unidadeId = <?php echo (int) $unidade->id ?>;
+        var andamentoId = <?php echo !empty($implantacao_andamento) ? (int) $implantacao_andamento : 0 ?>;
+        var timer = null;
+        var icones = {aguardando: 'fa-circle-o text-muted', executando: 'fa-spinner fa-spin text-blue', ok: 'fa-check text-green', aviso: 'fa-exclamation-triangle text-yellow', ignorado: 'fa-minus text-muted', erro: 'fa-times text-red'};
+        var mostrarErro = function(texto) { $('#impl-erro').text(texto).show(); };
+
+        function acompanhar(id) {
+            $('#implantar-form').hide();
+            $('#implantar-andamento').show();
+            $('#impl-iniciar').hide();
+            $('#impl-fechar').text('Fechar').prop('disabled', false);
+            var consultar = function() {
+                $.getJSON('<?php echo base_url('unidades/implantacao_saxweb_status') ?>/' + id).done(function(r) {
+                    var etapas = $('#impl-etapas').empty();
+                    $.each(r.etapas || [], function(_, e) {
+                        var li = $('<li>').append($('<i class="fa fa-fw">').addClass(icones[e.situacao] || 'fa-circle-o')).append(' ').append(document.createTextNode(e.nome + (e.detalhe ? ' — ' + e.detalhe : '')));
+                        etapas.append(li);
+                    });
+                    var rotulo = {aguardando: 'Aguardando...', executando: 'Implantando...', concluido: 'Concluída', erro: 'Falhou'}[r.situacao] || r.situacao;
+                    $('#impl-situacao').text(rotulo + (r.prefixo ? ' (' + r.prefixo + ')' : ''));
+                    $('#impl-avisos').toggle(!!(r.avisos && r.avisos.length)).text((r.avisos || []).join(' | '));
+                    if (r.situacao === 'erro') {
+                        clearInterval(timer);
+                        $('#impl-falha').text(r.erro || 'A implantação falhou.').show();
+                    } else if (r.situacao === 'concluido' && r.aplicada) {
+                        clearInterval(timer);
+                        $('#impl-sucesso').text('Base criada. Login do supervisor: ' + (r.login || '') + ' (senha provisória informada; ele troca no primeiro acesso). Prefixo, IP e token da API gravados na habilitação. Recarregue a página para ver.').show();
+                    }
+                });
+            };
+            clearInterval(timer);
+            consultar();
+            timer = setInterval(consultar, 4000);
+        }
+
+        $(document).on('click', '.js-implantar-saxweb', function() {
+            if (andamentoId) { modal.modal('show'); acompanhar(andamentoId); return; }
+            $('#impl-erro').hide();
+            modal.modal('show');
+        });
+
+        $('#impl-iniciar').on('click', function() {
+            var btn = $(this);
+            $('#impl-erro').hide();
+            btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Enviando...');
+            $.post('<?php echo base_url('unidades/implantar_saxweb') ?>', {
+                unidade_id: unidadeId,
+                prefixo: $('#impl-prefixo').val(), ip: $('#impl-ip').val(), regime: $('#impl-regime').val(),
+                inscricao_estadual: $('#impl-ie').val(), cnae: $('#impl-cnae').val(), codigo_ibge: $('#impl-ibge').val(), complemento: $('#impl-complemento').val(),
+                supervisor_nome: $('#impl-sup-nome').val(), supervisor_email: $('#impl-sup-email').val(), supervisor_apelido: $('#impl-sup-apelido').val(), supervisor_senha: $('#impl-sup-senha').val()
+            }, null, 'json').done(function(r) {
+                $('#impl-sup-senha').val('');
+                if (r && r.ok) { andamentoId = r.implantacao_id; acompanhar(r.implantacao_id); } else { mostrarErro((r && r.mensagem) || 'Não foi possível iniciar.'); }
+            }).fail(function(xhr) {
+                var r = xhr.responseJSON;
+                if (r && r.implantacao_id) { andamentoId = r.implantacao_id; }
+                mostrarErro((r && r.mensagem) || 'Não foi possível iniciar a implantação.');
+            }).always(function() { btn.prop('disabled', false).html('<i class="fa fa-play"></i> Implantar'); });
+        });
+
+        modal.on('hidden.bs.modal', function() { clearInterval(timer); });
+        if (andamentoId) { modal.modal('show'); acompanhar(andamentoId); }
+    });
+</script>
+<?php } ?>
 <?php $this->load->view('admin/_partials/cadastro_estilos'); ?>
 <?php $this->load->view('admin/_partials/lista_estilos'); ?>
 <style type="text/css">
