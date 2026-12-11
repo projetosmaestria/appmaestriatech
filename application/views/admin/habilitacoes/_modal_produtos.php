@@ -222,6 +222,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             } else {
                 botoes.append($('<button type="button" class="btn btn-default btn-xs js-status" data-status="N"><i class="fa fa-ban"></i> Desabilitar</button>'));
             }
+            if (item.open_finance) {
+                botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas"><i class="fa fa-bank"></i> Contas bancárias</button>'));
+            }
             if (item.historico.length) {
                 botoes.append($('<button type="button" class="btn btn-link btn-xs js-historico"></button>').text('Histórico (' + item.historico.length + ')'));
             }
@@ -230,6 +233,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
             var editar = el('div', 'habil-card-painel habil-card-editar').hide();
             card.append(editar);
+            if (item.open_finance) {
+                card.append(el('div', 'habil-card-painel habil-card-of').hide());
+            }
 
             var status = el('div', 'habil-card-painel habil-card-status').hide();
             var desabilitar = item.situacao !== 'desabilitada';
@@ -349,20 +355,20 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         modal.on('click', '.js-editar', function() {
             var card = $(this).closest('.habil-card');
             var painel = card.find('.habil-card-editar');
-            card.find('.habil-card-status, .habil-historico').hide();
+            card.find('.habil-card-status, .habil-historico, .habil-card-of').hide();
             if (painel.is(':visible')) { painel.hide(); return; }
             painel.empty().append(montarFormulario(card.data('item'))).show();
         });
 
         modal.on('click', '.js-status', function() {
             var card = $(this).closest('.habil-card');
-            card.find('.habil-card-editar, .habil-historico').hide();
+            card.find('.habil-card-editar, .habil-historico, .habil-card-of').hide();
             card.find('.habil-card-status').toggle().find('textarea').focus();
         });
 
         modal.on('click', '.js-historico', function() {
             var card = $(this).closest('.habil-card');
-            card.find('.habil-card-editar, .habil-card-status').hide();
+            card.find('.habil-card-editar, .habil-card-status, .habil-card-of').hide();
             card.find('.habil-historico').toggle();
         });
 
@@ -414,6 +420,135 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 });
         });
 
+
+        /* ---------------- Open Finance: contas bancárias do cliente (chamado 52445) ---------------- */
+
+        function ofErro(xhr, padrao) { return (xhr.responseJSON && xhr.responseJSON.msg) || padrao; }
+
+        function ofCarregar(painel, mensagem, tipo) {
+            painel.empty().append(el('div', 'text-muted', 'Carregando contas...').prepend('<i class="fa fa-spinner fa-spin"></i> '));
+            $.post(urlBase + 'open_finance_contas', {id_cliente: clienteAtual.id}, null, 'json')
+                .done(function(r) { ofMontar(painel, r, mensagem, tipo); })
+                .fail(function(xhr) { painel.empty().append(el('div', 'text-red', ofErro(xhr, 'Não foi possível carregar as contas.'))); });
+        }
+
+        function ofMontar(painel, r, mensagem, tipo) {
+            painel.empty();
+            if (mensagem) { painel.append(el('div', 'alert alert-' + (tipo || 'success') + ' habil-of-alerta', mensagem)); }
+            var topo = el('div', 'habil-of-topo');
+            topo.append(el('strong', '', 'Contas bancárias no Open Finance'));
+            topo.append(el('span', 'text-muted', ' · ' + r.ativas_grupo + ' de ' + r.limite + ' conta(s) em uso' + (r.unidades_grupo > 1 ? ' (matriz e filiais)' : '')
+                + (r.saxweb ? ' + contas do MaestriaTech ERP' : '')));
+            if (r.saxweb) {
+                topo.append($('<a href="#" class="js-of-uso"> conferir com o ERP</a>'));
+            }
+            painel.append(topo);
+            if (r.limite <= 0) {
+                painel.append(el('p', 'text-red', 'Sem quantidade liberada: informe a quantidade de contas no módulo OpenFinance (Editar) com a habilitação vigente.'));
+            }
+            var lista = el('div', 'habil-of-lista');
+            if (!r.contas.length) { lista.append(el('p', 'text-muted', 'Nenhuma conta cadastrada.')); }
+            $.each(r.contas, function(i, c) {
+                var linha = el('div', 'habil-of-conta' + (c.situacao === 'A' ? '' : ' is-inativa'));
+                var l1 = el('div', 'habil-of-l1');
+                l1.append(el('strong', 'habil-of-dados', (c.apelido ? c.apelido + ' · ' : '') + 'Banco ' + c.banco + ' · Ag. ' + c.agencia + ' · Conta ' + c.conta));
+                var rotulo = c.situacao !== 'A' ? ['label-default', 'Inativa'] : (c.sinc_situacao === 'E' ? ['label-danger', 'Erro na busca'] : (c.liberada ? ['label-success', 'Liberada'] : ['label-warning', 'Banco: ' + c.situacao_banco]));
+                l1.append(el('span', 'label ' + rotulo[0], rotulo[1]));
+                l1.append($('<button type="button" class="btn btn-xs js-of-situacao"></button>').addClass(c.situacao === 'A' ? 'btn-default' : 'btn-success')
+                    .attr({'data-id': c.id, 'data-situacao': c.situacao === 'A' ? 'I' : 'A'}).text(c.situacao === 'A' ? 'Inativar' : 'Reativar'));
+                linha.append(l1);
+                var info = ['Titular ' + c.titular];
+                if (c.sinc_mensagem) { info.push(c.sinc_mensagem + (c.ultima_sinc ? ' (' + c.ultima_sinc + ')' : '')); }
+                if (c.saldo) { info.push('Saldo R$ ' + c.saldo); }
+                if (c.ultima_transacao) { info.push('Última transação ' + c.ultima_transacao); }
+                info.push('Cadastrada em ' + c.criada_em + (c.alterada_por ? ' por ' + c.alterada_por : ''));
+                linha.append(el('div', 'text-muted habil-of-info', info.join(' · ')));
+                if (c.situacao === 'A' && !c.liberada && c.link_conector) {
+                    linha.append($('<a href="#" class="js-of-copiar"></a>').attr('data-link', c.link_conector).append('<i class="fa fa-copy"></i> ').append(document.createTextNode('Copiar link do conector (envie ao titular para o consentimento no banco)')));
+                }
+                lista.append(linha);
+            });
+            painel.append(lista);
+
+            if (r.limite > 0) {
+                var form = $('<form class="habil-of-form" autocomplete="off"></form>');
+                form.append(el('div', 'habil-of-subtitulo', 'Adicionar conta'));
+                var linha1 = el('div', 'row');
+                linha1.append(el('div', 'col-sm-6 form-group').append(el('label', '', 'Nome da conta para o cliente')).append($('<input type="text" name="apelido" class="form-control input-sm" maxlength="100" placeholder="Ex.: Itaú movimento">')));
+                linha1.append(el('div', 'col-sm-6 form-group').append(el('label', '', 'CNPJ/CPF do titular')).append($('<input type="text" name="cnpj_pagador" class="form-control input-sm" maxlength="18" placeholder="Em branco: o do cliente">')));
+                form.append(linha1);
+                var linha2 = el('div', 'row');
+                linha2.append(el('div', 'col-sm-2 form-group').append(el('label', '', 'Banco *')).append($('<input type="text" name="banco" class="form-control input-sm" maxlength="3" placeholder="341">')));
+                linha2.append(el('div', 'col-sm-3 form-group').append(el('label', '', 'Agência *')).append($('<input type="text" name="agencia" class="form-control input-sm" maxlength="10">')));
+                linha2.append(el('div', 'col-sm-2 form-group').append(el('label', '', 'Dígito')).append($('<input type="text" name="agencia_digito" class="form-control input-sm" maxlength="2">')));
+                linha2.append(el('div', 'col-sm-3 form-group').append(el('label', '', 'Conta *')).append($('<input type="text" name="conta" class="form-control input-sm" maxlength="20">')));
+                linha2.append(el('div', 'col-sm-2 form-group').append(el('label', '', 'Dígito')).append($('<input type="text" name="conta_digito" class="form-control input-sm" maxlength="2">')));
+                form.append(linha2);
+                var rodape = el('div', 'habil-form-rodape');
+                rodape.append(el('span', 'text-red habil-form-erro'));
+                rodape.append($('<button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-plus"></i> Cadastrar na TecnoSpeed</button>'));
+                form.append(rodape);
+                painel.append(form);
+            }
+        }
+
+        modal.on('click', '.js-of-contas', function() {
+            var card = $(this).closest('.habil-card');
+            var painel = card.find('.habil-card-of');
+            card.find('.habil-card-editar, .habil-card-status, .habil-historico').hide();
+            if (painel.is(':visible')) { painel.hide(); return; }
+            painel.show();
+            ofCarregar(painel);
+        });
+
+        modal.on('submit', '.habil-of-form', function(event) {
+            event.preventDefault();
+            var form = $(this);
+            var painel = form.closest('.habil-card-of');
+            var erro = form.find('.habil-form-erro').text('Cadastrando na TecnoSpeed...');
+            var botao = form.find('button[type="submit"]').prop('disabled', true);
+            $.post(urlBase + 'open_finance_incluir', form.serialize() + '&id_cliente=' + encodeURIComponent(clienteAtual.id), null, 'json')
+                .done(function(r) {
+                    ofCarregar(painel, r.msg + (r.link_conector ? ' Link do conector: ' + r.link_conector : ''));
+                })
+                .fail(function(xhr) {
+                    erro.text(ofErro(xhr, 'Não foi possível cadastrar a conta.'));
+                    botao.prop('disabled', false);
+                });
+        });
+
+        modal.on('click', '.js-of-situacao', function() {
+            var botao = $(this);
+            var painel = botao.closest('.habil-card-of');
+            if (botao.data('situacao') === 'I' && !window.confirm('Inativar esta conta? A vaga fica livre, o extrato deixa de ser buscado e o cliente não vê mais a conta.')) { return; }
+            botao.prop('disabled', true);
+            $.post(urlBase + 'open_finance_situacao', {id: botao.data('id'), situacao: botao.data('situacao')}, null, 'json')
+                .done(function(r) { ofCarregar(painel, r.msg); })
+                .fail(function(xhr) { ofCarregar(painel, ofErro(xhr, 'Não foi possível alterar a conta.'), 'danger'); });
+        });
+
+        modal.on('click', '.js-of-uso', function(event) {
+            event.preventDefault();
+            var link = $(this).text(' conferindo...');
+            var painel = link.closest('.habil-card-of');
+            $.post(urlBase + 'open_finance_uso', {id_cliente: clienteAtual.id}, null, 'json')
+                .done(function(r) {
+                    var u = r.uso;
+                    ofCarregar(painel, 'Em uso: ' + u.usadas + ' de ' + u.limite + ' conta(s): ' + u.aqui + ' aqui e ' + u.erp + ' no MaestriaTech ERP.'
+                        + (u.falha ? ' Não foi possível consultar tudo na TecnoSpeed (' + u.falha + ').' : ''), u.usadas > u.limite || u.falha ? 'warning' : 'info');
+                })
+                .fail(function(xhr) { ofCarregar(painel, ofErro(xhr, 'Não foi possível conferir o uso.'), 'danger'); });
+        });
+
+        modal.on('click', '.js-of-copiar', function(event) {
+            event.preventDefault();
+            var campo = $('<textarea>').val($(this).data('link')).css({position: 'fixed', left: '-9999px'}).appendTo('body');
+            campo[0].select();
+            try { document.execCommand('copy'); } catch (e) { /* sem suporte */ }
+            campo.remove();
+            $(this).find('i').attr('class', 'fa fa-check');
+        });
+
         $(document).on('click', '.js-gerenciar-produtos', function() {
             window.habilAbrirProdutos($(this).data('cliente'));
         });
@@ -456,4 +591,13 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .habil-acesso .btn.active.acesso-B { background: #dd4b39; border-color: #d73925; color: #fff; }
     .habil-form-rodape { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-top: 8px; }
     .habil-form-erro { margin-right: auto; font-size: 12px; }
+    .habil-of-topo { margin-bottom: 8px; }
+    .habil-of-conta { padding: 6px 0; border-bottom: 1px dashed #eee; }
+    .habil-of-conta.is-inativa .habil-of-dados { color: #999; text-decoration: line-through; }
+    .habil-of-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    .habil-of-l1 .btn { margin-left: auto; }
+    .habil-of-info { font-size: 12px; }
+    .habil-of-form { margin-top: 10px; padding-top: 8px; border-top: 1px solid #eef0f2; }
+    .habil-of-subtitulo { font-weight: 600; margin-bottom: 6px; }
+    .habil-of-alerta { margin-bottom: 8px; padding: 8px 12px; word-break: break-all; }
 </style>

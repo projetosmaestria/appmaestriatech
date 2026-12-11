@@ -1,0 +1,296 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Open Finance no MaestriaTech (chamado 52445): contas bancárias configuradas pela Xkey para os clientes
+ * (open_finance_contas), o extrato trazido pela rotina automática (open_finance_transacoes) e o limite da licença.
+ *
+ * Grupo = raiz do CNPJ (8 dígitos) ou o CPF inteiro: matriz e filiais somam as habilitações e dividem as vagas.
+ * Limite = soma da quantidade do módulo OpenFinance (ID_MODULO_OPEN_FINANCE) nas habilitações vigentes do produto
+ * "SAX - OpenFinance" (ID_PRODUTO_OPEN_FINANCE) das unidades do grupo, o mesmo critério de "Habilitações ativas" da tela
+ * Open Finance (Open_finance_model::habilitacoes_por_documento).
+ * Em uso = contas ativas daqui + (só se o grupo tem o SAX Web ERP vigente) as contas ativas na TecnoSpeed habilitadas
+ * pelo ERP (contadas na hora pela Open_finance_xkey, consulta à TecnoSpeed).
+ */
+class Open_finance_contas_model extends CI_Model {
+
+    const TABELA = 'open_finance_contas';
+    const TABELA_TRANSACOES = 'open_finance_transacoes';
+    // Clientes do ERP e do MaestriaTech são unidades da empresa ID_EMPRESA_OPEN_FINANCE (config/constants.php)
+
+    public static function digitos($valor)
+    {
+        return preg_replace('/\D/', '', (string) $valor);
+    }
+
+    /** Grupo do documento: raiz do CNPJ ou o CPF; '' se não for CNPJ nem CPF. */
+    public static function grupo($documento)
+    {
+        $d = self::digitos($documento);
+        if (strlen($d) === 14) {
+            return substr($d, 0, 8);
+        }
+        return strlen($d) === 11 ? $d : '';
+    }
+
+    public static function documento_da_unidade($u)
+    {
+        $d = self::digitos(isset($u->cnpj) ? $u->cnpj : '');
+        return strlen($d) === 14 ? $d : self::digitos(isset($u->cpf) ? $u->cpf : '');
+    }
+
+    /* ---------------------------------------------------------------------
+     * Licença
+     * ------------------------------------------------------------------- */
+
+    /**
+     * Unidades da Xkey com habilitação de Open Finance, por grupo:
+     * array('g<grupo>' => array(grupo, limite (vigentes), registros, saxweb (ERP vigente), unidades => [array(id, nome, documento)])).
+     */
+    public function licencas()
+    {
+        $linhas = $this->db->query("SELECT u.id, u.unidade, u.razao_social, u.cnpj, u.cpf,
+                COUNT(DISTINCT hp.id) AS registros,
+                IFNULL(SUM(CASE WHEN hp.status = 'S' AND hp.periodo_fim >= CURDATE() AND hm.status <> 'B' THEN hm.usuarios ELSE 0 END), 0) AS ativas
+            FROM unidades u
+            JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ?
+            LEFT JOIN habilitacoes_modulo hm ON hm.id_habilitacao = hp.id AND hm.id_modulo = ?
+            WHERE u.empresa_id = ?
+            GROUP BY u.id, u.unidade, u.razao_social, u.cnpj, u.cpf
+            ORDER BY u.unidade",
+            array(ID_PRODUTO_OPEN_FINANCE, ID_MODULO_OPEN_FINANCE, ID_EMPRESA_OPEN_FINANCE))->result();
+
+        $grupos = array();
+        foreach ($linhas as $l) {
+            $doc = self::documento_da_unidade($l);
+            $g = self::grupo($doc);
+            if ($g === '') {
+                continue;
+            }
+            if (!isset($grupos['g' . $g])) {
+                $grupos['g' . $g] = array('grupo' => $g, 'limite' => 0, 'registros' => 0, 'saxweb' => false, 'unidades' => array());
+            }
+            $grupos['g' . $g]['limite'] += (int) $l->ativas;
+            $grupos['g' . $g]['registros'] += (int) $l->registros;
+            $grupos['g' . $g]['unidades'][] = array('id' => (int) $l->id, 'nome' => trim((string) ($l->unidade ?: $l->razao_social)), 'documento' => $doc);
+        }
+        foreach ($this->grupos_com_saxweb() as $g) {
+            if (isset($grupos['g' . $g])) {
+                $grupos['g' . $g]['saxweb'] = true;
+            }
+        }
+        return $grupos;
+    }
+
+    public function licenca($grupo)
+    {
+        $todas = $this->licencas();
+        return isset($todas['g' . $grupo]) ? $todas['g' . $grupo]
+            : array('grupo' => $grupo, 'limite' => 0, 'registros' => 0, 'saxweb' => false, 'unidades' => array());
+    }
+
+    // Grupos com o SAX Web ERP vigente (as contas habilitadas pelo ERP contam no limite)
+    private function grupos_com_saxweb()
+    {
+        $linhas = $this->db->query("SELECT DISTINCT u.cnpj, u.cpf
+            FROM unidades u
+            JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                AND (hp.periodo_fim IS NULL OR hp.periodo_fim >= CURDATE())
+            WHERE u.empresa_id = ?",
+            array(ID_PRODUTO_SAXWEB, ID_EMPRESA_OPEN_FINANCE))->result();
+        $grupos = array();
+        foreach ($linhas as $l) {
+            $g = self::grupo(self::documento_da_unidade($l));
+            if ($g !== '') {
+                $grupos[$g] = $g;
+            }
+        }
+        return array_values($grupos);
+    }
+
+    public function unidade($id)
+    {
+        return $this->db->get_where('unidades', array('id' => (int) $id, 'empresa_id' => ID_EMPRESA_OPEN_FINANCE), 1)->row();
+    }
+
+    /* ---------------------------------------------------------------------
+     * Contas
+     * ------------------------------------------------------------------- */
+
+    public function ativas($grupo)
+    {
+        return (int) $this->db->where(array('grupo' => $grupo, 'situacao' => 'A'))->count_all_results(self::TABELA);
+    }
+
+    /** Todos os accountHash daqui (ativos ou não): não contam como contas do ERP. */
+    public function hashes()
+    {
+        $hashes = array();
+        foreach ($this->db->select('account_hash')->get(self::TABELA)->result() as $l) {
+            $hashes[$l->account_hash] = true;
+        }
+        return $hashes;
+    }
+
+    public function por_id($id)
+    {
+        return $this->db->get_where(self::TABELA, array('id' => (int) $id), 1)->row();
+    }
+
+    public function por_hash_existe($hash)
+    {
+        return $this->db->where('account_hash', (string) $hash)->count_all_results(self::TABELA) > 0;
+    }
+
+    public function por_dados($pagador, $banco, $agencia, $conta)
+    {
+        return $this->db->get_where(self::TABELA, array('cnpj_pagador' => $pagador, 'banco' => $banco, 'agencia' => $agencia, 'conta' => $conta), 1)->row();
+    }
+
+    public function incluir($dados)
+    {
+        $dados['criada_em'] = date('Y-m-d H:i:s');
+        $this->db->insert(self::TABELA, $dados);
+        return $this->por_id($this->db->insert_id());
+    }
+
+    public function alterar($id, $campos)
+    {
+        $this->db->where('id', (int) $id)->update(self::TABELA, $campos);
+    }
+
+    /**
+     * O usuário tem o Open Finance: alguma unidade a que ele está vinculado (user_unidade) é de um grupo com a habilitação
+     * vigente do produto SAX - OpenFinance (Habilitações > Produtos). É o que libera o menu lateral Open Finance.
+     */
+    public function usuario_habilitado($user_id)
+    {
+        $licencas = $this->licencas();
+        foreach ($this->unidades_do_usuario($user_id) as $u) {
+            $g = self::grupo(self::documento_da_unidade($u));
+            if ($g !== '' && isset($licencas['g' . $g]) && $licencas['g' . $g]['limite'] > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function unidades_do_usuario($user_id)
+    {
+        return $this->db->query("SELECT u.id, u.cnpj, u.cpf FROM user_unidade uu JOIN unidades u ON u.id = uu.unidade_id AND u.empresa_id = ? WHERE uu.user_id = ?",
+            array(ID_EMPRESA_OPEN_FINANCE, (int) $user_id))->result();
+    }
+
+    /** Contas da unidade (Habilitações > Produtos do cliente). */
+    public function contas_da_unidade($unidade_id)
+    {
+        return $this->db->query("SELECT c.*, (SELECT MAX(t.data) FROM " . self::TABELA_TRANSACOES . " t WHERE t.conta_id = c.id) AS ultima_transacao,
+                CONCAT(us.first_name, ' ', us.last_name) AS alterada_por_nome
+            FROM " . self::TABELA . " c
+            LEFT JOIN users us ON us.id = IFNULL(c.alterada_por, c.criada_por)
+            WHERE c.unidade_id = ?
+            ORDER BY c.situacao, c.id DESC", array((int) $unidade_id))->result();
+    }
+
+    /**
+     * Contas ativas que o usuário pode consultar: as das unidades a que ele está vinculado, só com a habilitação vigente
+     * (todas = admin).
+     */
+    public function contas_do_usuario($user_id, $todas = false)
+    {
+        if (!$todas) {
+            $licencas = $this->licencas();
+            return array_values(array_filter($this->contas_do_usuario_sem_licenca($user_id), function ($c) use ($licencas) {
+                return isset($licencas['g' . $c->grupo]) && $licencas['g' . $c->grupo]['limite'] > 0;
+            }));
+        }
+        return $this->contas_do_usuario_sem_licenca($user_id, true);
+    }
+
+    private function contas_do_usuario_sem_licenca($user_id, $todas = false)
+    {
+        $filtro = $todas ? '' : ' AND c.unidade_id IN (SELECT uu.unidade_id FROM user_unidade uu WHERE uu.user_id = ' . (int) $user_id . ')';
+        return $this->db->query("SELECT c.id, c.grupo, c.apelido, c.banco, c.agencia, c.conta, c.cnpj_pagador, c.situacao_banco, c.sinc_situacao,
+                c.sinc_mensagem, c.ultima_sinc, c.sincronizado_ate, c.saldo, c.saldo_em, c.consentimento_ate, u.unidade, u.razao_social
+            FROM " . self::TABELA . " c
+            LEFT JOIN unidades u ON u.id = c.unidade_id
+            WHERE c.situacao = 'A'" . $filtro . "
+            ORDER BY u.unidade, c.apelido, c.id")->result();
+    }
+
+    /** Contas que a rotina automática atende (ativas). */
+    public function para_rotina()
+    {
+        return $this->db->query("SELECT * FROM " . self::TABELA . " WHERE situacao = 'A' ORDER BY id")->result();
+    }
+
+    /* ---------------------------------------------------------------------
+     * Extrato
+     * ------------------------------------------------------------------- */
+
+    /**
+     * Grava as transações lidas no período (novas entram; as que já existem são atualizadas: pendente que o banco lançou
+     * deixa de ser pendente). $retirar_pendentes: a pendente do período que não veio mais saiu do banco e é excluída.
+     * Devolve array(novas, atualizadas, retiradas).
+     */
+    public function gravar_transacoes($conta_id, $transacoes, $inicio, $fim, $retirar_pendentes)
+    {
+        $novas = 0;
+        $atualizadas = 0;
+        $agora = date('Y-m-d H:i:s');
+        $this->db->trans_start();
+        foreach ($transacoes as $t) {
+            $existente = $this->db->select('id, pendente, valor, descricao')->get_where(self::TABELA_TRANSACOES, array('conta_id' => (int) $conta_id, 'chave' => $t['chave']), 1)->row();
+            $campos = array('data' => $t['data'], 'tipo' => $t['tipo'], 'valor' => $t['valor'], 'descricao' => $t['descricao'],
+                'documento' => $t['documento'], 'cnpj_cpf' => $t['cnpj_cpf'], 'pendente' => $t['pendente'] ? 'S' : 'N');
+            if ($existente) {
+                if ($existente->pendente !== $campos['pendente'] || (float) $existente->valor !== (float) $t['valor'] || $existente->descricao !== $t['descricao']) {
+                    $campos['atualizada_em'] = $agora;
+                    $this->db->where('id', $existente->id)->update(self::TABELA_TRANSACOES, $campos);
+                    $atualizadas++;
+                }
+                continue;
+            }
+            $campos['conta_id'] = (int) $conta_id;
+            $campos['chave'] = $t['chave'];
+            $campos['criada_em'] = $agora;
+            $this->db->insert(self::TABELA_TRANSACOES, $campos);
+            $novas++;
+        }
+        $retiradas = 0;
+        if ($retirar_pendentes) {
+            $this->db->where(array('conta_id' => (int) $conta_id, 'pendente' => 'S', 'data >=' => $inicio, 'data <=' => $fim));
+            $chaves = array_map(function ($t) { return $t['chave']; }, $transacoes);
+            if ($chaves) {
+                $this->db->where_not_in('chave', $chaves);
+            }
+            $this->db->delete(self::TABELA_TRANSACOES);
+            $retiradas = $this->db->affected_rows();
+        }
+        $this->db->trans_complete();
+        return array('novas' => $novas, 'atualizadas' => $atualizadas, 'retiradas' => $retiradas, 'ok' => $this->db->trans_status() !== false);
+    }
+
+    public function extrato($conta_id, $inicio, $fim)
+    {
+        return $this->db->query("SELECT data, tipo, valor, descricao, documento, cnpj_cpf, pendente
+            FROM " . self::TABELA_TRANSACOES . "
+            WHERE conta_id = ? AND data BETWEEN ? AND ?
+            ORDER BY data, id", array((int) $conta_id, $inicio, $fim))->result();
+    }
+
+    /* ---------------------------------------------------------------------
+     * Travas nomeadas (limite de contas e rotina automática sem execução dupla)
+     * ------------------------------------------------------------------- */
+
+    public function travar($nome, $segundos = 20)
+    {
+        $r = $this->db->query("SELECT GET_LOCK(?, ?) AS ok", array($nome, (int) $segundos))->row();
+        return $r && (int) $r->ok === 1;
+    }
+
+    public function destravar($nome)
+    {
+        $this->db->query("SELECT RELEASE_LOCK(?)", array($nome));
+    }
+}

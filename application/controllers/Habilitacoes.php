@@ -148,6 +148,8 @@ class Habilitacoes extends Admin_Controller {
                 'inicio' => $this->data_br($habilitacao->periodo_inicio),
                 'fim' => $this->data_br($habilitacao->periodo_fim),
                 'contrato_sax' => $habilitacao->contrato_sax !== null ? (string) $habilitacao->contrato_sax : '',
+                // SAX - OpenFinance: o card mostra as contas bancárias do cliente (open_finance_contas)
+                'open_finance' => (int) $habilitacao->id_produto === ID_PRODUTO_OPEN_FINANCE,
                 'modulos' => $habilitacao->modulos,
                 'historico' => $historico,
             );
@@ -290,6 +292,140 @@ class Habilitacoes extends Admin_Controller {
             return;
         }
         $this->responder_json(array('erro' => false, 'msg' => $status === 'N' ? 'Produto desabilitado para o cliente.' : 'Produto reabilitado para o cliente.'));
+    }
+
+    /* ---------------------------------------------------------------------
+     * Open Finance (chamado 52445): contas bancárias do cliente no produto SAX - OpenFinance. A Xkey cadastra a conta
+     * na TecnoSpeed dentro da quantidade do módulo OpenFinance (somada entre matriz e filiais; com o SAX Web ERP vigente,
+     * as contas do ERP também contam) e envia o link do conector ao titular. O cliente vê o extrato no menu Open Finance.
+     * ------------------------------------------------------------------- */
+
+    // Contas do cliente e o uso da licença (sem consultar a TecnoSpeed)
+    public function open_finance_contas()
+    {
+        if (!$this->pode_gerenciar()) {
+            return;
+        }
+        $cliente = $this->habilitacoes_model->get_cliente((int) $this->input->post('id_cliente'));
+        if (!$cliente) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Cliente não encontrado na empresa selecionada.'), 404);
+            return;
+        }
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $this->load->library('open_finance_xkey');
+        $grupo = Open_finance_contas_model::grupo(Open_finance_contas_model::documento_da_unidade($this->of_contas->unidade($cliente->id)));
+        $licenca = $this->of_contas->licenca($grupo);
+        $contas = array();
+        foreach ($this->of_contas->contas_da_unidade($cliente->id) as $c) {
+            $contas[] = array(
+                'id' => (int) $c->id,
+                'titular' => $this->documento_formatado($c->cnpj_pagador),
+                'apelido' => (string) $c->apelido,
+                'banco' => (string) $c->banco, 'agencia' => (string) $c->agencia, 'conta' => (string) $c->conta,
+                'situacao' => $c->situacao,
+                'liberada' => $c->situacao_banco === 'LIBERADO',
+                'situacao_banco' => $this->open_finance_xkey->rotulo_situacao($c->situacao_banco),
+                'link_conector' => (string) $c->link_conector,
+                'sinc_situacao' => (string) $c->sinc_situacao,
+                'sinc_mensagem' => (string) $c->sinc_mensagem,
+                'ultima_sinc' => $c->ultima_sinc ? date('d/m/Y H:i', strtotime($c->ultima_sinc)) : '',
+                'ultima_transacao' => $c->ultima_transacao ? date('d/m/Y', strtotime($c->ultima_transacao)) : '',
+                'saldo' => $c->saldo !== null ? number_format((float) $c->saldo, 2, ',', '.') : '',
+                'criada_em' => date('d/m/Y H:i', strtotime($c->criada_em)),
+                'alterada_por' => trim((string) $c->alterada_por_nome),
+            );
+        }
+        $this->responder_json(array('erro' => false, 'contas' => $contas, 'limite' => (int) $licenca['limite'], 'saxweb' => (bool) $licenca['saxweb'],
+            'ativas_grupo' => $this->of_contas->ativas($grupo), 'unidades_grupo' => count($licenca['unidades'])));
+    }
+
+    // Uso da licença na hora, com as contas do MaestriaTech ERP na TecnoSpeed
+    public function open_finance_uso()
+    {
+        if (!$this->pode_gerenciar()) {
+            return;
+        }
+        $cliente = $this->habilitacoes_model->get_cliente((int) $this->input->post('id_cliente'));
+        if (!$cliente) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Cliente não encontrado na empresa selecionada.'), 404);
+            return;
+        }
+        session_write_close();
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $this->load->library('open_finance_xkey');
+        $grupo = Open_finance_contas_model::grupo(Open_finance_contas_model::documento_da_unidade($this->of_contas->unidade($cliente->id)));
+        $this->responder_json(array('erro' => false, 'uso' => $this->open_finance_xkey->uso($grupo)));
+    }
+
+    // Cadastra a conta do cliente na TecnoSpeed e devolve o link do conector
+    public function open_finance_incluir()
+    {
+        if (!$this->pode_gerenciar()) {
+            return;
+        }
+        $cliente = $this->habilitacoes_model->get_cliente((int) $this->input->post('id_cliente'));
+        if (!$cliente) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Cliente não encontrado na empresa selecionada.'), 404);
+            return;
+        }
+        $user_id = (int) $this->session->userdata('user_id');
+        session_write_close();
+        @set_time_limit(180);
+        $this->load->library('open_finance_xkey');
+        $dados = array('unidade_id' => (int) $cliente->id);
+        foreach (array('cnpj_pagador', 'apelido', 'banco', 'agencia', 'agencia_digito', 'conta', 'conta_digito') as $campo) {
+            $dados[$campo] = (string) $this->input->post($campo);
+        }
+        try {
+            $conta = $this->open_finance_xkey->habilitar($dados, $user_id);
+        } catch (RuntimeException $e) {
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 422);
+            return;
+        }
+        log_message('info', 'Open Finance: conta ' . $conta->id . ' cadastrada para o cliente ' . $cliente->id . ' pelo usuário ' . $user_id);
+        $this->responder_json(array('erro' => false, 'id' => (int) $conta->id, 'link_conector' => (string) $conta->link_conector,
+            'msg' => 'Conta cadastrada na TecnoSpeed. Envie o link do conector ao titular para o consentimento no banco; depois que o banco liberar, o extrato começa a chegar sozinho.'));
+    }
+
+    // Inativa (libera a vaga e para a busca do extrato) ou reativa (só com vaga) uma conta do cliente
+    public function open_finance_situacao()
+    {
+        if (!$this->pode_gerenciar()) {
+            return;
+        }
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $this->load->library('open_finance_xkey');
+        $conta = $this->of_contas->por_id((int) $this->input->post('id'));
+        if (!$conta || !$this->habilitacoes_model->get_cliente($conta->unidade_id)) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Conta não encontrada.'), 404);
+            return;
+        }
+        $user_id = (int) $this->session->userdata('user_id');
+        if ($this->input->post('situacao') === 'A') {
+            if ($conta->situacao !== 'A') {
+                try {
+                    $this->open_finance_xkey->reativar($conta, $user_id);
+                } catch (RuntimeException $e) {
+                    $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 409);
+                    return;
+                }
+            }
+            $msg = 'Conta reativada: o extrato volta a ser buscado.';
+        } else {
+            $this->of_contas->alterar($conta->id, array('situacao' => 'I', 'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => $user_id ?: null));
+            $msg = 'Conta inativada: a vaga foi liberada, o extrato deixa de ser buscado e o cliente não vê mais a conta.';
+        }
+        log_message('info', 'Open Finance: conta ' . $conta->id . ' ' . ($this->input->post('situacao') === 'A' ? 'reativada' : 'inativada') . ' pelo usuário ' . $user_id);
+        $this->responder_json(array('erro' => false, 'msg' => $msg));
+    }
+
+    private function documento_formatado($documento)
+    {
+        $d = preg_replace('/\D/', '', (string) $documento);
+        if (strlen($d) === 14) {
+            return substr($d, 0, 2) . '.' . substr($d, 2, 3) . '.' . substr($d, 5, 3) . '/' . substr($d, 8, 4) . '-' . substr($d, 12, 2);
+        }
+        return strlen($d) === 11 ? substr($d, 0, 3) . '.' . substr($d, 3, 3) . '.' . substr($d, 6, 3) . '-' . substr($d, 9, 2) : $d;
     }
 
     /* ---------------------------------------------------------------------

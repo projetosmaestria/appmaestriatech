@@ -1,0 +1,13 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/*
+| Credenciais da TecnoSpeed (Open Finance) para a hospedagem, que não usa o .env.
+| Copie este arquivo para application/config/production/tecnospeed.php no servidor e preencha
+| com os mesmos valores de OPEN_FINANCE_CNPJSH e OPEN_FINANCE_TOKENSH da API do SAX Web.
+| O CodeIgniter carrega este arquivo depois de config/tecnospeed.php, sobrescrevendo os valores.
+| O tecnospeed.php desta pasta não é versionado.
+*/
+$config['tecnospeed_url'] = 'https://api.pagamentobancario.com.br/api/v1';
+$config['tecnospeed_cnpjsh'] = '';
+$config['tecnospeed_tokensh'] = '';

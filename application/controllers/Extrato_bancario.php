@@ -1,0 +1,179 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Open Finance do cliente (menu lateral "Open Finance", chamado 52445): o cliente consulta no MaestriaTech o extrato das
+ * contas bancárias que a Xkey cadastrou em Habilitações > Produtos do cliente > SAX - OpenFinance > Contas bancárias,
+ * sem o SAX Web ERP.
+ *
+ * Acesso: a empresa a que o usuário está vinculado (user_unidade) tem a habilitação vigente do SAX - OpenFinance, como
+ * o ERP (sem permissão de grupo; o menu segue a mesma regra em helpers/menu_helper.php). O usuário vê só as contas ativas
+ * dessas empresas; o grupo admin vê todas. Só leitura do que a rotina automática gravou (crons open_finance; nada daqui
+ * chama a TecnoSpeed).
+ */
+class Extrato_bancario extends Admin_Controller {
+
+    const MAX_DIAS = 366;
+
+    public function __construct()
+    {
+        parent::__construct();
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $this->page_title->push('Open Finance');
+        $this->data['pagetitle'] = $this->page_title->show();
+        $this->breadcrumbs->unshift(1, 'Open Finance', 'extrato_bancario');
+    }
+
+    public function index()
+    {
+        if (!$this->pode()) {
+            $this->session->set_flashdata('message', show_alert_error('O Open Finance não está habilitado para a sua empresa. Fale com a MaestriaTech para contratar.'));
+            redirect('dashboard', 'refresh');
+        }
+        $this->load->library('open_finance_xkey');
+        $contas = array();
+        foreach ($this->contas() as $c) {
+            $contas[] = array(
+                'id' => (int) $c->id,
+                'nome' => trim((string) $c->apelido) !== '' ? $c->apelido : 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
+                'detalhe' => 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta . ' · ' . trim((string) ($c->unidade ?: $c->razao_social)),
+                'liberada' => $c->situacao_banco === 'LIBERADO',
+                'situacao' => $this->open_finance_xkey->rotulo_situacao($c->situacao_banco),
+                'erro' => $c->sinc_situacao === 'E',
+                'ultima_sinc' => $this->data_hora($c->ultima_sinc),
+                'saldo' => $c->saldo !== null ? (float) $c->saldo : null,
+                'saldo_em' => $this->data_hora($c->saldo_em),
+                'sincronizado_ate' => $c->sincronizado_ate ? date('d/m/Y', strtotime($c->sincronizado_ate)) : '',
+            );
+        }
+        $this->data['breadcrumb'] = $this->breadcrumbs->show();
+        $this->data['message'] = $this->session->flashdata('message');
+        $this->data['contas'] = $contas;
+        $this->template->admin_render('admin/extrato_bancario/index', $this->data);
+    }
+
+    // Transações da conta no período, com os totais
+    public function dados()
+    {
+        $r = $this->ler();
+        if ($r === null) {
+            return;
+        }
+        list(, $inicio, $fim, $linhas) = $r;
+        $entradas = 0;
+        $saidas = 0;
+        $transacoes = array();
+        foreach ($linhas as $l) {
+            if ($l->pendente !== 'S') {
+                if ($l->tipo === 'C') {
+                    $entradas += (float) $l->valor;
+                } else {
+                    $saidas += (float) $l->valor;
+                }
+            }
+            $transacoes[] = array(
+                'data' => date('d/m/Y', strtotime($l->data)),
+                'descricao' => (string) $l->descricao,
+                'documento' => (string) $l->documento,
+                'contraparte' => $this->formatar_documento($l->cnpj_cpf),
+                'tipo' => $l->tipo,
+                'valor' => (float) $l->valor,
+                'pendente' => $l->pendente === 'S',
+            );
+        }
+        $this->responder_json(array('erro' => false, 'inicio' => date('d/m/Y', strtotime($inicio)), 'fim' => date('d/m/Y', strtotime($fim)),
+            'entradas' => round($entradas, 2), 'saidas' => round($saidas, 2), 'transacoes' => $transacoes));
+    }
+
+    // Mesmo extrato em CSV (Excel em português: ponto e vírgula e vírgula decimal)
+    public function csv()
+    {
+        $r = $this->ler();
+        if ($r === null) {
+            return;
+        }
+        list($conta, $inicio, $fim, $linhas) = $r;
+        $nome = 'extrato_' . $conta->banco . '_' . preg_replace('/\D/', '', $conta->conta) . '_' . $inicio . '_' . $fim . '.csv';
+        $saida = fopen('php://temp', 'r+');
+        fwrite($saida, "\xEF\xBB\xBF");
+        fputcsv($saida, array('Data', 'Descrição', 'Documento', 'CNPJ/CPF', 'Entrada', 'Saída', 'Situação'), ';');
+        foreach ($linhas as $l) {
+            $valor = number_format((float) $l->valor, 2, ',', '');
+            fputcsv($saida, array(date('d/m/Y', strtotime($l->data)), $l->descricao, $l->documento, $this->formatar_documento($l->cnpj_cpf),
+                $l->tipo === 'C' ? $valor : '', $l->tipo === 'D' ? $valor : '', $l->pendente === 'S' ? 'Pendente' : 'Lançada'), ';');
+        }
+        rewind($saida);
+        $this->output->set_content_type('text/csv')->set_header('Content-Disposition: attachment; filename="' . $nome . '"')->set_output(stream_get_contents($saida));
+        fclose($saida);
+    }
+
+    /* ------------------------------------------------------------------ */
+
+    // Conta liberada para o usuário e o período (GET conta, inicio, fim em AAAA-MM-DD). null = já respondeu o erro.
+    private function ler()
+    {
+        if (!$this->pode()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'O Open Finance não está habilitado para a sua empresa.'), 403);
+            return null;
+        }
+        $id = (int) $this->input->get('conta');
+        $conta = null;
+        foreach ($this->contas() as $c) {
+            if ((int) $c->id === $id) {
+                $conta = $c;
+            }
+        }
+        if (!$conta) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Conta não encontrada ou sem acesso para o seu usuário.'), 404);
+            return null;
+        }
+        $inicio = (string) $this->input->get('inicio');
+        $fim = (string) $this->input->get('fim');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $inicio) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fim) || $inicio > $fim) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Informe o período (data inicial até a final).'), 422);
+            return null;
+        }
+        if ((strtotime($fim) - strtotime($inicio)) / 86400 > self::MAX_DIAS) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Período de no máximo ' . self::MAX_DIAS . ' dias.'), 422);
+            return null;
+        }
+        return array($conta, $inicio, $fim, $this->of_contas->extrato($conta->id, $inicio, $fim));
+    }
+
+    private function pode()
+    {
+        if ((int) $this->session->userdata('empresa_id') !== ID_EMPRESA_OPEN_FINANCE) {
+            return false;
+        }
+        return $this->ion_auth->is_admin() || $this->of_contas->usuario_habilitado((int) $this->session->userdata('user_id'));
+    }
+
+    private function contas()
+    {
+        return $this->of_contas->contas_do_usuario((int) $this->session->userdata('user_id'), $this->ion_auth->is_admin());
+    }
+
+    private function responder_json($dados, $status = 200)
+    {
+        $this->output->set_content_type('application/json')->set_status_header($status)
+            ->set_output(json_encode($dados, defined('JSON_PARTIAL_OUTPUT_ON_ERROR') ? JSON_PARTIAL_OUTPUT_ON_ERROR : 0));
+    }
+
+    private function data_hora($valor)
+    {
+        $t = $valor ? strtotime($valor) : false;
+        return $t ? date('d/m/Y H:i', $t) : '';
+    }
+
+    private function formatar_documento($documento)
+    {
+        $d = preg_replace('/\D/', '', (string) $documento);
+        if (strlen($d) === 14) {
+            return substr($d, 0, 2) . '.' . substr($d, 2, 3) . '.' . substr($d, 5, 3) . '/' . substr($d, 8, 4) . '-' . substr($d, 12, 2);
+        }
+        if (strlen($d) === 11) {
+            return substr($d, 0, 3) . '.' . substr($d, 3, 3) . '.' . substr($d, 6, 3) . '-' . substr($d, 9, 2);
+        }
+        return $d;
+    }
+}

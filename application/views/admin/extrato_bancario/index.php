@@ -1,0 +1,173 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+// Extrato bancário (chamado 52445): extrato das contas do cliente no Open Finance, trazido pela rotina automática do
+// Xkey Chamados. Dados por AJAX (dados), no DOM só por .text().
+?>
+<div class="content-wrapper">
+    <section class="content-header">
+        <?php echo $pagetitle; ?>
+        <?php echo $breadcrumb; ?>
+    </section>
+
+    <section class="content eb-page">
+        <?php if (!empty($message)) { echo $message; } ?>
+
+        <?php if (!$contas) { ?>
+            <div class="box">
+                <div class="box-body eb-vazio">
+                    <i class="fa fa-bank fa-2x"></i>
+                    <p>Nenhuma conta bancária no Open Finance para o seu usuário.</p>
+                    <p class="eb-sub">Para ver o extrato aqui, fale com a MaestriaTech: a conta é configurada pela equipe da MaestriaTech, dentro da quantidade de contas contratada.</p>
+                </div>
+            </div>
+        <?php } else { ?>
+            <div class="box">
+                <div class="box-header with-border eb-toolbar">
+                    <select id="eb-conta" class="form-control eb-conta">
+                        <?php foreach ($contas as $c) { ?>
+                            <option value="<?php echo (int) $c['id'] ?>"><?php echo html_escape($c['nome']) ?></option>
+                        <?php } ?>
+                    </select>
+                    <label class="eb-rotulo" for="eb-inicio">De</label>
+                    <input type="date" id="eb-inicio" class="form-control eb-data">
+                    <label class="eb-rotulo" for="eb-fim">até</label>
+                    <input type="date" id="eb-fim" class="form-control eb-data">
+                    <button type="button" class="btn btn-primary" id="eb-consultar"><i class="fa fa-search"></i> Consultar</button>
+                    <a href="#" class="btn btn-default" id="eb-csv"><i class="fa fa-file-excel-o"></i> Exportar</a>
+                </div>
+                <div class="box-body">
+                    <div class="eb-info" id="eb-info"></div>
+                    <div class="row">
+                        <div class="col-md-3 col-sm-6"><div class="eb-kpi"><span>Saldo no banco</span><strong id="eb-saldo">–</strong><small id="eb-saldo-em"></small></div></div>
+                        <div class="col-md-3 col-sm-6"><div class="eb-kpi"><span>Entradas no período</span><strong class="text-green" id="eb-entradas">–</strong><small>lançadas pelo banco</small></div></div>
+                        <div class="col-md-3 col-sm-6"><div class="eb-kpi"><span>Saídas no período</span><strong class="text-red" id="eb-saidas">–</strong><small>lançadas pelo banco</small></div></div>
+                        <div class="col-md-3 col-sm-6"><div class="eb-kpi"><span>Resultado do período</span><strong id="eb-resultado">–</strong><small>entradas menos saídas</small></div></div>
+                    </div>
+                    <div id="eb-alerta"></div>
+                </div>
+                <div class="box-body table-responsive no-padding">
+                    <table class="table eb-tabela">
+                        <thead>
+                            <tr>
+                                <th style="width:100px">Data</th>
+                                <th>Descrição</th>
+                                <th style="width:170px">CNPJ/CPF</th>
+                                <th style="width:140px" class="text-right">Entrada</th>
+                                <th style="width:140px" class="text-right">Saída</th>
+                            </tr>
+                        </thead>
+                        <tbody id="eb-linhas"></tbody>
+                    </table>
+                </div>
+                <div class="box-footer eb-sub">
+                    O extrato é atualizado automaticamente pelo Open Finance às 04:00, 10:00 e 14:00. Lançamentos <em>pendentes</em> ainda não foram
+                    efetivados pelo banco e não entram nos totais.
+                </div>
+            </div>
+        <?php } ?>
+    </section>
+</div>
+
+<style>
+    .eb-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .eb-conta { width: auto; min-width: 260px; max-width: 420px; }
+    .eb-data { width: 160px; }
+    .eb-rotulo { margin: 0; font-weight: 600; color: #555; }
+    .eb-info { margin-bottom: 12px; font-size: 13px; color: #555; }
+    .eb-kpi { background: #fff; border: 1px solid #e3e6ea; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; }
+    .eb-kpi span { display: block; color: #777; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+    .eb-kpi strong { display: block; font-size: 22px; line-height: 1.3; }
+    .eb-kpi small { color: #999; }
+    .eb-tabela > thead > tr > th { border-bottom: 2px solid #d2d6de; background: #f4f6f8; }
+    .eb-tabela > tbody > tr:nth-child(even) > td { background-color: #f7f9fb; }
+    .eb-tabela > tbody > tr.is-pendente > td { color: #999; font-style: italic; }
+    .eb-valor { text-align: right; white-space: nowrap; font-family: Consolas, monospace; }
+    .eb-sub { font-size: 12px; color: #777; }
+    .eb-vazio { padding: 40px !important; text-align: center; color: #777; }
+</style>
+
+<script type="text/javascript">
+    window.addEventListener('load', function () {
+        var urlBase = '<?php echo site_url('extrato_bancario') ?>/';
+        var contas = <?php echo json_encode($contas) ?>;
+        if (!contas.length) { return; }
+
+        function el(tag, classe, texto) {
+            var $e = $('<' + tag + '>');
+            if (classe) { $e.attr('class', classe); }
+            if (texto !== undefined && texto !== null) { $e.text(String(texto)); }
+            return $e;
+        }
+        function moeda(v) {
+            return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        }
+        function iso(d) {
+            return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+        }
+        function conta() {
+            var id = Number($('#eb-conta').val());
+            return $.grep(contas, function (c) { return c.id === id; })[0];
+        }
+        function alerta(tipo, texto) {
+            var $onde = $('#eb-alerta').empty();
+            if (texto) { $onde.append(el('div', 'alert alert-' + tipo, texto)); }
+        }
+        function parametros() {
+            return {conta: $('#eb-conta').val(), inicio: $('#eb-inicio').val(), fim: $('#eb-fim').val()};
+        }
+
+        function mostrarConta() {
+            var c = conta();
+            var partes = [c.detalhe];
+            if (!c.liberada) { partes.push('Situação: ' + c.situacao + ' (o extrato aparece depois que o banco liberar)'); }
+            if (c.ultima_sinc) { partes.push('Última atualização: ' + c.ultima_sinc); }
+            if (c.sincronizado_ate) { partes.push('Extrato até ' + c.sincronizado_ate); }
+            $('#eb-info').text(partes.join(' · '));
+            $('#eb-saldo').text(c.saldo === null ? '–' : moeda(c.saldo));
+            $('#eb-saldo-em').text(c.saldo_em ? 'em ' + c.saldo_em : 'ainda não lido');
+            if (c.erro) { alerta('warning', 'A última atualização automática desta conta não deu certo. O extrato abaixo mostra o que foi trazido até então; se continuar sem atualizar, fale com a MaestriaTech.'); }
+        }
+
+        function consultar() {
+            mostrarConta();
+            var $tbody = $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 5).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...')));
+            $.ajax({url: urlBase + 'dados', data: parametros(), dataType: 'json'})
+                .done(function (r) {
+                    $tbody.empty();
+                    $('#eb-entradas').text(moeda(r.entradas));
+                    $('#eb-saidas').text(moeda(r.saidas));
+                    $('#eb-resultado').text(moeda(r.entradas - r.saidas)).attr('class', r.entradas - r.saidas < 0 ? 'text-red' : 'text-green');
+                    if (!r.transacoes.length) {
+                        $tbody.append(el('tr').append(el('td', 'eb-vazio', 'Nenhum lançamento de ' + r.inicio + ' a ' + r.fim + '.').attr('colspan', 5)));
+                        return;
+                    }
+                    $.each(r.transacoes, function (i, t) {
+                        var $tr = el('tr', t.pendente ? 'is-pendente' : '');
+                        $tr.append(el('td', '', t.data));
+                        var $d = el('td', '', t.descricao);
+                        if (t.documento) { $d.append(el('div', 'eb-sub', 'Documento ' + t.documento)); }
+                        if (t.pendente) { $d.append(document.createTextNode(' ')).append(el('span', 'label label-default', 'Pendente')); }
+                        $tr.append($d).append(el('td', 'eb-sub', t.contraparte));
+                        $tr.append(el('td', 'eb-valor text-green', t.tipo === 'C' ? moeda(t.valor) : ''));
+                        $tr.append(el('td', 'eb-valor text-red', t.tipo === 'D' ? moeda(t.valor) : ''));
+                        $tbody.append($tr);
+                    });
+                })
+                .fail(function (xhr) {
+                    $tbody.empty();
+                    alerta('danger', xhr.responseJSON && xhr.responseJSON.msg ? xhr.responseJSON.msg : 'Não foi possível carregar o extrato (a sessão pode ter expirado: recarregue a página).');
+                });
+        }
+
+        var hoje = new Date();
+        $('#eb-fim').val(iso(hoje));
+        $('#eb-inicio').val(iso(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 30)));
+        $('#eb-conta').on('change', consultar);
+        $('#eb-consultar').on('click', consultar);
+        $('#eb-csv').on('click', function (e) {
+            e.preventDefault();
+            window.location = urlBase + 'csv?' + $.param(parametros());
+        });
+        consultar();
+    });
+</script>

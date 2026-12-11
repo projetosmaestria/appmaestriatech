@@ -2050,4 +2050,22 @@ AND YEAR(p.termino_real) = YEAR(CURRENT_DATE()) AND p.status = 'FI' AND p.empres
         }
         $this->output->set_output(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . PHP_EOL);
     }
+
+    /**
+     * Open Finance do cliente (chamado 52445): extrato e saldo das contas configuradas em Habilitações
+     * (libraries/Open_finance_xkey.php). Confere a liberação das contas a cada execução e busca o extrato das liberadas
+     * nos horários automáticos (04:00, 10:00 e 14:00). Única rotina que chama a TecnoSpeed para o extrato.
+     * Uso (a cada 30 minutos): CI_ENV=production php index.php crons open_finance
+     */
+    public function open_finance() {
+        if (!is_cli()) {
+            show_404();
+            return;
+        }
+        @set_time_limit(0);
+        $this->load->library('open_finance_xkey');
+        foreach ($this->open_finance_xkey->rotina() as $linha) {
+            echo date('Y-m-d H:i:s') . ' ' . $linha . "\n";
+        }
+    }
 }

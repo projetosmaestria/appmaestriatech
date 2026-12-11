@@ -83,3 +83,21 @@ defined('EXIT_USER_INPUT')     OR define('EXIT_USER_INPUT', 7); // invalid user 
 defined('EXIT_DATABASE')       OR define('EXIT_DATABASE', 8); // database error
 defined('EXIT__AUTO_MIN')      OR define('EXIT__AUTO_MIN', 9); // lowest automatically-assigned error code
 defined('EXIT__AUTO_MAX')      OR define('EXIT__AUTO_MAX', 125); // highest automatically-assigned error code
+
+/*
+|--------------------------------------------------------------------------
+| Open Finance do cliente (chamado 52445)
+|--------------------------------------------------------------------------
+|
+| CONFIRMAR OS IDS NO BANCO rodney antes de publicar (com 0 o Open Finance fica desligado: sem menu e sem
+| "Contas bancárias" na habilitação).
+| ID_PRODUTO_SAXWEB: produto do ERP (as contas do ERP ativas na TecnoSpeed contam no limite).
+| ID_PRODUTO_OPEN_FINANCE / ID_MODULO_OPEN_FINANCE: produto do Open Finance e o módulo cuja quantidade é o número de
+| contas que o cliente pode ter.
+| ID_EMPRESA_OPEN_FINANCE: empresa dona das habilitações (os clientes são unidades dela).
+|
+*/
+defined('ID_PRODUTO_SAXWEB')       OR define('ID_PRODUTO_SAXWEB', 0);
+defined('ID_PRODUTO_OPEN_FINANCE') OR define('ID_PRODUTO_OPEN_FINANCE', 0);
+defined('ID_MODULO_OPEN_FINANCE')  OR define('ID_MODULO_OPEN_FINANCE', 0);
+defined('ID_EMPRESA_OPEN_FINANCE') OR define('ID_EMPRESA_OPEN_FINANCE', 0);

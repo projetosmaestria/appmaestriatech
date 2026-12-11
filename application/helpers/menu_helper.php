@@ -148,6 +148,14 @@ if ( ! function_exists('getHtmlSidebar'))
             $has_access = $CI->mensagens_model->tem_acesso($CI->session->userdata('user_id'), $CI->session->userdata('empresa_id'));
         }
 
+        // Open Finance do cliente: aparece para quem está vinculado a uma empresa com a habilitação vigente do
+        // SAX - OpenFinance (Habilitações > Produtos), sem permissão de grupo; o admin também vê (Extrato_bancario::pode).
+        if (isset($menu['controlador']) && strtolower($menu['controlador']) === 'extrato_bancario') {
+            $CI->load->model('open_finance_contas_model', 'of_contas');
+            $has_access = (int) $CI->session->userdata('empresa_id') === ID_EMPRESA_OPEN_FINANCE
+                && ($is_admin || $CI->of_contas->usuario_habilitado((int) $CI->session->userdata('user_id')));
+        }
+
         $html = "";
         if ($has_access) {
             $tem_submenus = !empty($menu['sub_menus']) && is_array($menu['sub_menus']);

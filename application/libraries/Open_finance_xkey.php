@@ -1,0 +1,577 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Open Finance no MaestriaTech (chamado 52445): o cliente vê o extrato bancário sem o SAX Web ERP.
+ *
+ * - habilitar(): a equipe da Xkey cadastra a conta do cliente na TecnoSpeed (pagador + conta), dentro do limite da
+ *   licença, e recebe o link do conector para o titular dar o consentimento no banco.
+ * - rotina(): php index.php crons open_finance, a cada 30 minutos. É a ÚNICA que busca extrato e saldo (as telas só leem
+ *   o que ela gravou), com as regras da TecnoSpeed (bloqueou a conta da Xkey em 23/11/2026 por excesso de chamadas):
+ *     . conta aguardando o consentimento ou a liberação do banco: confere a cada 30 minutos (uma chamada) e, assim que
+ *       liberar, já traz o extrato;
+ *     . conta liberada: busca nos HORARIOS (04:00, 10:00 e 14:00), uma vez por horário;
+ *     . protocolo de extrato no máximo a cada 6 horas por conta (zera à meia-noite); recusa da TecnoSpeed põe a conta
+ *       em pausa (pausa_ate) para não repetir a cada 30 minutos;
+ *     . o saldo só é lido depois do nextUpdate da leitura anterior (o banco atualiza a cada 6 horas).
+ * Mesmas regras de leitura da API do SAX Web (services/financeiro/open_finance_service.js).
+ */
+class Open_finance_xkey {
+
+    const HORARIOS = array(4, 10, 14);
+    const PAGINA = 50;
+    const MAX_PAGINAS = 100;
+    const DIAS_PRIMEIRA = 90;
+    const DIAS_FOLGA = 3;
+    const HORAS_PROTOCOLO = 6;
+    const TRAVA_LIMITE = 'maestriatech_open_finance_contas';
+    const TRAVA_ROTINA = 'maestriatech_open_finance_rotina';
+
+    private $CI;
+
+    public function __construct()
+    {
+        $this->CI =& get_instance();
+        $this->CI->load->model('open_finance_contas_model', 'of_contas');
+        $this->CI->load->library('tecnospeed_open_finance');
+    }
+
+    private function ts()
+    {
+        return $this->CI->tecnospeed_open_finance;
+    }
+
+    /* ---------------------------------------------------------------------
+     * Limite
+     * ------------------------------------------------------------------- */
+
+    /**
+     * Uso do grupo: array(limite, saxweb, aqui (contas ativas no MaestriaTech), erp (ativas na TecnoSpeed pelo ERP,
+     * só com o SAX Web vigente), usadas, falha (consulta da TecnoSpeed que não respondeu)).
+     */
+    public function uso($grupo)
+    {
+        $licenca = $this->CI->of_contas->licenca($grupo);
+        $uso = array('limite' => (int) $licenca['limite'], 'saxweb' => $licenca['saxweb'], 'aqui' => $this->CI->of_contas->ativas($grupo), 'erp' => 0, 'falha' => '');
+        if ($licenca['saxweb']) {
+            $documentos = array();
+            foreach ($licenca['unidades'] as $u) {
+                $documentos[] = $u['documento'];
+            }
+            try {
+                $daqui = $this->CI->of_contas->hashes();
+                foreach ($this->ts()->consultar($documentos) as $p) {
+                    if ($p['erro'] !== '') {
+                        $uso['falha'] = $p['erro'];
+                        continue;
+                    }
+                    foreach ($p['contas'] as $c) {
+                        if ($c['ativa'] && !empty($c['hash']) && !isset($daqui[$c['hash']])) {
+                            $uso['erp']++;
+                        }
+                    }
+                }
+            } catch (RuntimeException $e) {
+                $uso['falha'] = $e->getMessage();
+            }
+        }
+        $uso['usadas'] = $uso['aqui'] + $uso['erp'];
+        return $uso;
+    }
+
+    /* ---------------------------------------------------------------------
+     * Configuração (equipe da Xkey)
+     * ------------------------------------------------------------------- */
+
+    /**
+     * Cadastra a conta na TecnoSpeed e grava como ativa. $d: unidade_id, cnpj_pagador (vazio = o da unidade), apelido,
+     * banco, agencia, agencia_digito, conta, conta_digito. Lança RuntimeException com a mensagem para a tela.
+     */
+    public function habilitar($d, $user_id)
+    {
+        $unidade = $this->CI->of_contas->unidade((int) $d['unidade_id']);
+        if (!$unidade) {
+            throw new RuntimeException('Escolha a unidade do cliente.');
+        }
+        $doc_unidade = Open_finance_contas_model::documento_da_unidade($unidade);
+        $pagador = Open_finance_contas_model::digitos($d['cnpj_pagador']) ?: $doc_unidade;
+        $grupo = Open_finance_contas_model::grupo($doc_unidade);
+        if ($grupo === '' || Open_finance_contas_model::grupo($pagador) !== $grupo) {
+            throw new RuntimeException('O CNPJ do titular da conta precisa ser da unidade ou de uma filial dela (mesma raiz de CNPJ).');
+        }
+        $banco = Open_finance_contas_model::digitos($d['banco']);
+        $agencia = Open_finance_contas_model::digitos($d['agencia']);
+        $conta = Open_finance_contas_model::digitos($d['conta']);
+        $agencia_dv = strtoupper(preg_replace('/[^0-9xX]/', '', (string) $d['agencia_digito']));
+        $conta_dv = strtoupper(preg_replace('/[^0-9xX]/', '', (string) $d['conta_digito']));
+        $faltando = array();
+        if (strlen($banco) !== 3) { $faltando[] = 'banco (código de 3 dígitos)'; }
+        if ($agencia === '') { $faltando[] = 'agência'; }
+        if ($conta === '') { $faltando[] = 'conta'; }
+        if ($faltando) {
+            throw new RuntimeException('Preencha: ' . implode(', ', $faltando) . '.');
+        }
+        $agencia_tela = ltrim($agencia, '0') . ($agencia_dv !== '' ? '-' . $agencia_dv : '');
+        $conta_tela = ltrim($conta, '0') . ($conta_dv !== '' ? '-' . $conta_dv : '');
+        $existente = $this->CI->of_contas->por_dados($pagador, $banco, $agencia_tela, $conta_tela);
+        if ($existente) {
+            throw new RuntimeException('Esta conta já está cadastrada no Open Finance' . ($existente->situacao === 'A' ? '.' : ' (inativa): reative-a na lista.'));
+        }
+
+        if (!$this->CI->of_contas->travar(self::TRAVA_LIMITE)) {
+            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.');
+        }
+        try {
+            $uso = $this->uso($grupo);
+            if ($uso['limite'] <= 0) {
+                throw new RuntimeException('Este cliente não tem licença vigente do Open Finance (produto SAX - OpenFinance, módulo OpenFinance).');
+            }
+            if ($uso['falha'] !== '') {
+                throw new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.');
+            }
+            if ($uso['usadas'] + 1 > $uso['limite']) {
+                throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso ('
+                    . $uso['aqui'] . ' aqui' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no MaestriaTech ERP' : '') . '). Aumente a quantidade do módulo OpenFinance na habilitação ou inative uma conta.');
+            }
+
+            // Pagador (titular). Já cadastrado: só garante o extrato ativo.
+            $payer = array(
+                'name' => trim((string) ($unidade->razao_social ?: $unidade->unidade)),
+                'cpfCnpj' => $pagador,
+                'neighborhood' => trim((string) ($unidade->bairro ?: $unidade->rua)),
+                'addressNumber' => trim((string) $unidade->numero),
+                'zipcode' => Open_finance_contas_model::digitos($unidade->cep),
+                'state' => strtoupper(trim((string) $unidade->uf)),
+                'city' => trim((string) $unidade->cidade),
+                'statementActived' => true,
+            );
+            $r = $this->ts()->requisitar('POST', '/payer', '', $payer);
+            if ($r['erro'] !== '') {
+                $r2 = $this->ts()->requisitar('PUT', '/payer', $pagador, array('statementActived' => true));
+                if ($r2['erro'] !== '') {
+                    throw new RuntimeException('A TecnoSpeed recusou o cadastro do titular: ' . $r['erro'] . ' / ' . $r2['erro']);
+                }
+            }
+
+            $dados_conta = array('bankCode' => $banco, 'agency' => $agencia, 'accountNumber' => $conta,
+                'convenioNumber' => '22', 'remessaSequential' => 0, 'statementActived' => true);
+            if ($agencia_dv !== '') {
+                $dados_conta['agencyDigit'] = $agencia_dv;
+            }
+            if ($conta_dv !== '') {
+                $dados_conta['accountNumberDigit'] = $conta_dv;
+                $dados_conta['accountDac'] = $conta_dv;
+            }
+            $r = $this->ts()->requisitar('POST', '/account', $pagador, array($dados_conta));
+            if ($r['erro'] !== '') {
+                throw new RuntimeException('A TecnoSpeed recusou o cadastro da conta: ' . $r['erro']);
+            }
+            $j = $r['json'];
+            $acc = is_array($j) && isset($j['accounts'][0]) && is_array($j['accounts'][0]) ? $j['accounts'][0] : (is_array($j) ? $j : array());
+            $hash = isset($acc['accountHash']) ? trim((string) $acc['accountHash']) : '';
+            if ($hash === '') {
+                throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.');
+            }
+            if ($this->CI->of_contas->por_hash_existe($hash)) {
+                throw new RuntimeException('Esta conta já está no Open Finance da TecnoSpeed com outro cadastro aqui. Confira a lista de contas.');
+            }
+            return $this->CI->of_contas->incluir(array(
+                'unidade_id' => (int) $unidade->id, 'grupo' => $grupo, 'cnpj_pagador' => $pagador,
+                'apelido' => trim((string) $d['apelido']) !== '' ? mb_substr(trim((string) $d['apelido']), 0, 100, 'UTF-8') : null,
+                'banco' => $banco, 'agencia' => $agencia_tela, 'conta' => $conta_tela, 'account_hash' => $hash,
+                'openfinance_id' => !empty($acc['openfinanceId']) ? (string) $acc['openfinanceId'] : null,
+                'link_conector' => !empty($acc['openfinanceLink']) ? (string) $acc['openfinanceLink'] : null,
+                'situacao' => 'A', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'criada_por' => (int) $user_id ?: null,
+            ));
+        } finally {
+            $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
+        }
+    }
+
+    /** Reativa a conta, só com vaga. */
+    public function reativar($conta, $user_id)
+    {
+        if (!$this->CI->of_contas->travar(self::TRAVA_LIMITE)) {
+            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.');
+        }
+        try {
+            $uso = $this->uso($conta->grupo);
+            if ($uso['usadas'] + 1 > $uso['limite']) {
+                throw new RuntimeException('Sem vaga para reativar: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso.');
+            }
+            $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'pausa_ate' => null, 'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => (int) $user_id ?: null));
+        } finally {
+            $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
+        }
+    }
+
+    /* ---------------------------------------------------------------------
+     * Rotina automática
+     * ------------------------------------------------------------------- */
+
+    /** Atende todas as contas ativas. Devolve as linhas do log ("conta: resultado"). */
+    public function rotina($agora = null)
+    {
+        $agora = $agora ?: time();
+        if (!$this->CI->of_contas->travar(self::TRAVA_ROTINA, 0)) {
+            return array('Rotina já em andamento: nada feito.');
+        }
+        $log = array();
+        try {
+            foreach ($this->CI->of_contas->para_rotina() as $conta) {
+                $r = $this->atender($conta, $agora);
+                if ($r !== null) {
+                    $log[] = 'Conta ' . $conta->id . ' (' . $conta->banco . ' ' . $conta->agencia . ' ' . $conta->conta . '): ' . $r;
+                }
+            }
+        } finally {
+            $this->CI->of_contas->destravar(self::TRAVA_ROTINA);
+        }
+        return $log;
+    }
+
+    // Último horário automático (04, 10 ou 14 h) até agora
+    public static function horario_automatico($agora)
+    {
+        $hoje = strtotime(date('Y-m-d', $agora));
+        for ($i = count(self::HORARIOS) - 1; $i >= 0; $i--) {
+            $h = $hoje + self::HORARIOS[$i] * 3600;
+            if ($h <= $agora) {
+                return $h;
+            }
+        }
+        return $hoje - 86400 + self::HORARIOS[count(self::HORARIOS) - 1] * 3600;
+    }
+
+    /** Uma conta. null = nada a fazer agora. */
+    private function atender($conta, $agora)
+    {
+        if ($conta->pausa_ate && strtotime($conta->pausa_ate) > $agora) {
+            return null;
+        }
+        $liberada = $conta->situacao_banco === 'LIBERADO';
+        if ($liberada && $conta->ultima_sinc && $conta->sinc_situacao === 'O' && strtotime($conta->ultima_sinc) >= self::horario_automatico($agora)) {
+            return null;
+        }
+
+        // Consentimento: sem o openfinanceId o banco ainda não autorizou (uma consulta por vez, a cada 30 minutos)
+        if (!$conta->openfinance_id) {
+            $r = $this->ts()->requisitar('GET', '/account/' . rawurlencode($conta->account_hash), $conta->cnpj_pagador);
+            if ($r['erro'] !== '') {
+                return $this->falha($conta, $r, $agora);
+            }
+            $acc = isset($r['json']['accounts']) ? $r['json']['accounts'] : $r['json'];
+            if (isset($acc[0]) && is_array($acc[0])) {
+                $acc = $acc[0];
+            }
+            $id = is_array($acc) ? (isset($acc['openfinanceId']) ? $acc['openfinanceId'] : (isset($acc['openFinanceId']) ? $acc['openFinanceId'] : '')) : '';
+            if ((string) $id === '') {
+                $this->marcar($conta, array('sinc_situacao' => 'P', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO',
+                    'sinc_mensagem' => 'Aguardando o titular dar o consentimento no banco pelo link do conector.', 'ultima_sinc' => date('Y-m-d H:i:s', $agora)));
+                return 'aguardando o consentimento';
+            }
+            $this->CI->of_contas->alterar($conta->id, array('openfinance_id' => (string) $id));
+            $conta->openfinance_id = (string) $id;
+        }
+        return $this->sincronizar($conta, $agora);
+    }
+
+    /** Protocolo + transações + saldo. */
+    private function sincronizar($conta, $agora)
+    {
+        $fim = date('Y-m-d', $agora);
+        $inicio = $conta->sincronizado_ate ? date('Y-m-d', strtotime($conta->sincronizado_ate . ' -' . self::DIAS_FOLGA . ' days'))
+            : date('Y-m-d', strtotime($fim . ' -' . self::DIAS_PRIMEIRA . ' days'));
+
+        // 1ª etapa: protocolo (no máximo um a cada 6 horas por conta, zerado à meia-noite)
+        $protocolo = $conta->protocolo_id;
+        $ativo = $conta->protocolo_em && strtotime($conta->protocolo_em) > $agora - self::HORAS_PROTOCOLO * 3600
+            && date('Y-m-d', strtotime($conta->protocolo_em)) === $fim;
+        if (!$ativo) {
+            $r = $this->ts()->requisitar('POST', '/statement/openfinance', $conta->cnpj_pagador, array(
+                'accountHash' => $conta->account_hash, 'today' => false, 'dateStart' => $inicio, 'dateEnd' => $fim, 'statementType' => 'BANK'));
+            if ($r['erro'] !== '') {
+                if (Tecnospeed_open_finance::limite_protocolo($r['motivo'])) {
+                    // Protocolo já pedido há menos de 6 horas (ex.: pelo SAX Web ERP): vale o que existe
+                    $this->CI->of_contas->alterar($conta->id, array('protocolo_em' => date('Y-m-d H:i:s', $agora)));
+                } else {
+                    $situacao = $this->situacao_banco($r['motivo']);
+                    if ($situacao) {
+                        $this->marcar($conta, array('situacao_banco' => $situacao, 'sinc_situacao' => 'P', 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
+                            'sinc_mensagem' => 'O banco ainda não liberou o Open Finance desta conta (situação: ' . $this->rotulo_situacao($situacao) . ').'));
+                        return 'banco: ' . $situacao;
+                    }
+                    return $this->falha($conta, $r, $agora);
+                }
+            } else {
+                $j = $r['json'];
+                foreach (array(array('uniqueId'), array('statement', 'uniqueId'), array('data', 'uniqueId')) as $c) {
+                    $v = $j;
+                    foreach ($c as $k) {
+                        $v = is_array($v) && isset($v[$k]) ? $v[$k] : null;
+                    }
+                    if (is_scalar($v) && (string) $v !== '') {
+                        $protocolo = (string) $v;
+                        break;
+                    }
+                }
+                $this->CI->of_contas->alterar($conta->id, array('protocolo_id' => $protocolo, 'protocolo_em' => date('Y-m-d H:i:s', $agora), 'situacao_banco' => 'LIBERADO'));
+            }
+        }
+
+        // 2ª etapa: transações do período (todas as páginas)
+        $lido = $this->transacoes($conta, $inicio, $fim, $protocolo);
+        if ($lido['erro'] !== null) {
+            return $this->falha($conta, $lido['erro'], $agora);
+        }
+        $vistas = array();
+        $transacoes = array();
+        foreach ($lido['lista'] as $item) {
+            $t = $this->normalizar($item['raw'], $item['lado']);
+            if ($t && !isset($vistas[$t['chave']])) {
+                $vistas[$t['chave']] = true;
+                $transacoes[] = $t;
+            }
+        }
+        $g = $this->CI->of_contas->gravar_transacoes($conta->id, $transacoes, $inicio, $fim, !$lido['truncado']);
+        if (!$g['ok']) {
+            return $this->falha($conta, array('status' => 0, 'motivo' => '', 'erro' => 'Não foi possível gravar o extrato no banco de dados.'), $agora);
+        }
+
+        // Saldo (o banco só atualiza depois do nextUpdate)
+        $campos = array();
+        if (!$conta->saldo_proxima || strtotime($conta->saldo_proxima) <= $agora) {
+            $s = $this->ts()->requisitar('GET', '/balance/openfinance/realtime?accountHash=' . rawurlencode($conta->account_hash), $conta->cnpj_pagador);
+            if ($s['erro'] === '' && is_array($s['json'])) {
+                $d = isset($s['json']['data']) && is_array($s['json']['data']) && !isset($s['json']['data'][0]) ? $s['json']['data'] : $s['json'];
+                $bruto = isset($d['balance']) ? $d['balance'] : (isset($d['availableAmount']) ? $d['availableAmount'] : (isset($d['saldo']) ? $d['saldo'] : null));
+                if (is_array($bruto)) {
+                    $bruto = isset($bruto['amount']) ? $bruto['amount'] : null;
+                }
+                if (is_numeric($bruto)) {
+                    $campos['saldo'] = round((float) $bruto, 2);
+                    $campos['saldo_em'] = $this->momento(isset($d['updateDateTime']) ? $d['updateDateTime'] : (isset($d['updatedAt']) ? $d['updatedAt'] : '')) ?: date('Y-m-d H:i:s', $agora);
+                    $campos['saldo_proxima'] = $this->momento(isset($d['nextUpdate']) ? $d['nextUpdate'] : '') ?: null;
+                }
+            }
+        }
+
+        $mensagem = $lido['vazio'] ? 'Nenhuma transação no banco de ' . date('d/m/Y', strtotime($inicio)) . ' a ' . date('d/m/Y', strtotime($fim)) . '.'
+            : $g['novas'] . ' transação(ões) nova(s)' . ($g['atualizadas'] ? ', ' . $g['atualizadas'] . ' atualizada(s)' : '') . ($g['retiradas'] ? ', ' . $g['retiradas'] . ' pendente(s) retirada(s)' : '') . ($lido['truncado'] ? ' (limite de páginas: o restante vem no próximo horário)' : '') . '.';
+        $campos += array('sinc_situacao' => 'O', 'sinc_mensagem' => mb_substr($mensagem, 0, 255, 'UTF-8'), 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
+            'pausa_ate' => null, 'situacao_banco' => 'LIBERADO');
+        if (!$lido['truncado'] && !$lido['vazio']) {
+            $campos['sincronizado_ate'] = $fim;
+        }
+        if ($lido['consentimento']) {
+            $campos['consentimento_ate'] = $lido['consentimento'];
+        }
+        $this->CI->of_contas->alterar($conta->id, $campos);
+        return $mensagem;
+    }
+
+    /** Todas as páginas do período (GET /statement/transactions/openfinance; vazio: tenta pelo protocolo). */
+    private function transacoes($conta, $inicio, $fim, $protocolo)
+    {
+        $lista = array();
+        for ($pagina = 1; $pagina <= self::MAX_PAGINAS; $pagina++) {
+            $r = $this->ts()->requisitar('GET', '/statement/transactions/openfinance?accountHash=' . rawurlencode($conta->account_hash)
+                . '&dateStart=' . $inicio . '&dateEnd=' . $fim . '&pageLimit=' . self::PAGINA . '&page=' . $pagina, $conta->cnpj_pagador);
+            if ($r['erro'] !== '') {
+                // 404 "Nenhuma transação foi encontrada": período (ou página depois da última) sem lançamentos
+                if ($r['status'] === 404 && preg_match('/nenhuma transa/iu', $r['motivo'])) {
+                    if ($pagina === 1 && $protocolo) {
+                        $doProtocolo = $this->transacoes_protocolo($conta, $protocolo);
+                        if ($doProtocolo) {
+                            return array('lista' => $doProtocolo, 'erro' => null, 'truncado' => false, 'vazio' => false, 'consentimento' => null);
+                        }
+                    }
+                    return array('lista' => $lista, 'erro' => null, 'truncado' => false, 'vazio' => $pagina === 1, 'consentimento' => null);
+                }
+                return array('lista' => $lista, 'erro' => $r, 'truncado' => false, 'vazio' => false, 'consentimento' => null);
+            }
+            $doJson = $this->extrair($r['json']);
+            $lista = array_merge($lista, $doJson);
+            $j = $r['json'];
+            $total = (int) (isset($j['totalPages']) ? $j['totalPages'] : (isset($j['pagination']['totalPages']) ? $j['pagination']['totalPages'] : (isset($j['statement']['totalPages']) ? $j['statement']['totalPages'] : 0)));
+            if (count($doJson) < self::PAGINA || ($total && $pagina >= $total)) {
+                $c = isset($j['consentExpirationDate']) ? $j['consentExpirationDate'] : (isset($j['expirationDate']) ? $j['expirationDate'] : (isset($j['consent']['expirationDate']) ? $j['consent']['expirationDate'] : ''));
+                return array('lista' => $lista, 'erro' => null, 'truncado' => false, 'vazio' => false, 'consentimento' => $c ? substr((string) $c, 0, 10) : null);
+            }
+        }
+        return array('lista' => $lista, 'erro' => null, 'truncado' => true, 'vazio' => false, 'consentimento' => null);
+    }
+
+    private function transacoes_protocolo($conta, $protocolo)
+    {
+        $lista = array();
+        for ($pagina = 1; $pagina <= self::MAX_PAGINAS; $pagina++) {
+            $r = $this->ts()->requisitar('GET', '/statement/openfinance/' . rawurlencode($protocolo) . '/paginated?pageLimit=' . self::PAGINA . '&page=' . $pagina, $conta->cnpj_pagador);
+            if ($r['erro'] !== '') {
+                break;
+            }
+            $j = $r['json'];
+            $status = strtoupper((string) (isset($j['statement']['status']) ? $j['statement']['status'] : (isset($j['status']) ? $j['status'] : '')));
+            if ($status !== '' && !in_array($status, array('SUCCESS', 'COMPLETED', 'DONE'), true)) {
+                break;
+            }
+            $doJson = $this->extrair($j);
+            $lista = array_merge($lista, $doJson);
+            $total = (int) (isset($j['totalPages']) ? $j['totalPages'] : (isset($j['pagination']['totalPages']) ? $j['pagination']['totalPages'] : 0));
+            if (count($doJson) < self::PAGINA || ($total && $pagina >= $total)) {
+                break;
+            }
+            sleep(21); // a consulta paginada do protocolo aceita uma chamada a cada 20 segundos
+        }
+        return $lista;
+    }
+
+    /** Transações com o lado (credit/debit) de cada uma, nos formatos conhecidos da TecnoSpeed. */
+    private function extrair($json)
+    {
+        if (!is_array($json)) {
+            return array();
+        }
+        $lista = array();
+        $achou = false;
+        foreach (array('data', 'transaction', 'statement') as $campo) {
+            if (isset($json[$campo]) && is_array($json[$campo]) && !isset($json[$campo][0])) {
+                foreach (array('credit', 'debit') as $lado) {
+                    if (isset($json[$campo][$lado]) && is_array($json[$campo][$lado])) {
+                        foreach ($json[$campo][$lado] as $t) {
+                            $lista[] = array('raw' => $t, 'lado' => $lado);
+                        }
+                        $achou = true;
+                    }
+                }
+            }
+        }
+        if ($achou) {
+            return $lista;
+        }
+        foreach (array('data', 'transactions', 'transaction', 'statement', 'items') as $campo) {
+            if (isset($json[$campo]) && is_array($json[$campo]) && (isset($json[$campo][0]) || !$json[$campo])) {
+                foreach ($json[$campo] as $t) {
+                    $lista[] = array('raw' => $t, 'lado' => null);
+                }
+                return $lista;
+            }
+        }
+        if (isset($json[0])) {
+            foreach ($json as $t) {
+                $lista[] = array('raw' => $t, 'lado' => null);
+            }
+        }
+        return $lista;
+    }
+
+    /** Transação do provedor -> array(chave, data, tipo, valor, descricao, documento, cnpj_cpf, pendente) ou null. */
+    private function normalizar($raw, $lado)
+    {
+        if (!is_array($raw)) {
+            return null;
+        }
+        $pega = function ($campos) use ($raw) {
+            foreach ($campos as $c) {
+                if (isset($raw[$c]) && $raw[$c] !== '' && !is_array($raw[$c])) {
+                    return $raw[$c];
+                }
+            }
+            return null;
+        };
+        $id = $pega(array('transactionId', 'id', 'uniqueId', 'fitid'));
+        $data = substr((string) $pega(array('date', 'transactionDate', 'bookingDate', 'data')), 0, 10);
+        $bruto = $pega(array('amount', 'valor'));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $data) || !is_numeric($bruto) || (float) $bruto == 0) {
+            return null;
+        }
+        $valor = round(abs((float) $bruto), 2);
+        if ($lado === 'credit') {
+            $tipo = 'C';
+        } elseif ($lado === 'debit') {
+            $tipo = 'D';
+        } else {
+            $tipo = (float) $bruto < 0 ? 'D' : 'C';
+            foreach (array('creditDebitType', 'creditDebitIndicator', 'transactionType', 'type', 'operationType', 'tipo') as $c) {
+                $v = isset($raw[$c]) && is_scalar($raw[$c]) ? strtoupper(trim((string) $raw[$c])) : '';
+                if (in_array($v, array('C', 'CREDIT', 'CREDITO', 'CRÉDITO', 'ENTRADA', 'IN', 'INFLOW', 'RECEBIMENTO'), true)) { $tipo = 'C'; break; }
+                if (in_array($v, array('D', 'DEBIT', 'DEBITO', 'DÉBITO', 'SAIDA', 'SAÍDA', 'OUT', 'OUTFLOW', 'PAGAMENTO'), true)) { $tipo = 'D'; break; }
+            }
+        }
+        $descricao = trim(preg_replace('/\s+/u', ' ', (string) ($pega(array('description', 'memo', 'descricao', 'historico', 'name')) ?: 'Lançamento bancário')));
+        $doc_de = function ($p) {
+            if (!is_array($p) || !isset($p['documentNumber'])) {
+                return '';
+            }
+            return is_array($p['documentNumber']) ? (isset($p['documentNumber']['value']) ? $p['documentNumber']['value'] : '') : $p['documentNumber'];
+        };
+        $doc_transacao = isset($raw['documentNumber']) ? (is_array($raw['documentNumber']) ? (isset($raw['documentNumber']['value']) ? $raw['documentNumber']['value'] : '') : $raw['documentNumber']) : '';
+        $contraparte = '';
+        foreach (array($tipo === 'C' ? $doc_de(isset($raw['participantPayer']) ? $raw['participantPayer'] : null) : $doc_de(isset($raw['participantReceiver']) ? $raw['participantReceiver'] : null),
+                $pega(array('counterpartCpfCnpj')), $pega(array('cpfCnpj')), $pega(array('cnpjCpf')), $doc_transacao) as $x) {
+            $x = preg_replace('/\D/', '', (string) $x);
+            if (strlen($x) === 11 || strlen($x) === 14) {
+                $contraparte = $x;
+                break;
+            }
+        }
+        $chave = $id !== null ? 'OF:' . $id : 'OF:SEMID|' . $data . '|' . number_format($valor, 2, '.', '') . '|' . $tipo . '|' . mb_substr(mb_strtoupper($descricao, 'UTF-8'), 0, 50, 'UTF-8');
+        return array(
+            'chave' => mb_substr($chave, 0, 120, 'UTF-8'),
+            'data' => $data, 'tipo' => $tipo, 'valor' => $valor,
+            'descricao' => mb_substr($descricao, 0, 255, 'UTF-8'),
+            'documento' => mb_substr(trim((string) $pega(array('numeroDocumento', 'checknum', 'documento'))), 0, 30, 'UTF-8') ?: null,
+            'cnpj_cpf' => $contraparte ?: null,
+            'pendente' => (bool) preg_match('/^(PENDING|PENDENTE)$/i', trim((string) $pega(array('status', 'situacao')))),
+        );
+    }
+
+    /* ---------------------------------------------------------------------
+     * Situação e falhas
+     * ------------------------------------------------------------------- */
+
+    // "Openfinance na função BANK não disponível. Status atual: PENDENTE_VALIDACAO" (internalCode 40056)
+    private function situacao_banco($motivo)
+    {
+        return preg_match('/status\s+atual\s*:?\s*([A-Z][A-Z_]+)/i', (string) $motivo, $m) ? strtoupper($m[1]) : '';
+    }
+
+    public function rotulo_situacao($s)
+    {
+        $rotulos = array('AGUARDANDO_CONSENTIMENTO' => 'aguardando o consentimento no banco', 'PENDENTE_VALIDACAO' => 'pendente de validação pelo banco', 'LIBERADO' => 'liberado');
+        return isset($rotulos[$s]) ? $rotulos[$s] : strtolower(str_replace('_', ' ', (string) $s));
+    }
+
+    /** Recusa da TecnoSpeed: grava o motivo e põe a conta em pausa (credencial 1 h, consentimento 6 h, outras 30 min). */
+    private function falha($conta, $r, $agora)
+    {
+        $status = (int) $r['status'];
+        $motivo = (string) ($r['motivo'] ?: $r['erro']);
+        if ($status === 401 || $status === 403) {
+            $pausa = 3600;
+        } elseif ($status === 404 || preg_match('/openfinanceId|openfinanceContaId/i', $motivo)) {
+            $pausa = 6 * 3600;
+        } else {
+            $pausa = 1800;
+        }
+        $this->marcar($conta, array('sinc_situacao' => 'E', 'sinc_mensagem' => mb_substr('A TecnoSpeed recusou: ' . $r['erro'], 0, 255, 'UTF-8'),
+            'ultima_sinc' => date('Y-m-d H:i:s', $agora), 'pausa_ate' => date('Y-m-d H:i:s', $agora + $pausa)));
+        return 'erro: ' . $r['erro'];
+    }
+
+    private function marcar($conta, $campos)
+    {
+        $this->CI->of_contas->alterar($conta->id, $campos);
+    }
+
+    // Data e hora do provedor (ISO com fuso) na hora local "AAAA-MM-DD HH:MM:SS"
+    private function momento($texto)
+    {
+        $t = trim((string) $texto);
+        if ($t === '') {
+            return '';
+        }
+        $ts = strtotime($t);
+        return $ts ? date('Y-m-d H:i:s', $ts) : '';
+    }
+}
