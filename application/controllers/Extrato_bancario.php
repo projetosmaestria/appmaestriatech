@@ -8,7 +8,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *
  * Acesso: a empresa a que o usuário está vinculado (user_unidade) tem a habilitação vigente do SAX - OpenFinance, como
  * o ERP (sem permissão de grupo; o menu segue a mesma regra em helpers/menu_helper.php). O usuário vê só as contas ativas
- * dessas empresas; o grupo admin vê todas. Só leitura do que a rotina automática gravou (crons open_finance; nada daqui
+ * dessas empresas; admin e os grupos da equipe (suporte, desenvolvedor, financeiro, supervisor) veem todas. Só leitura do que a rotina automática gravou (crons open_finance; nada daqui
  * chama a TecnoSpeed).
  */
 class Extrato_bancario extends Admin_Controller {
@@ -145,12 +145,13 @@ class Extrato_bancario extends Admin_Controller {
         if ((int) $this->session->userdata('empresa_id') !== ID_EMPRESA_OPEN_FINANCE) {
             return false;
         }
-        return $this->ion_auth->is_admin() || $this->of_contas->usuario_habilitado((int) $this->session->userdata('user_id'));
+        return $this->of_contas->pode_acessar((int) $this->session->userdata('user_id'), $this->ion_auth->is_admin());
     }
 
     private function contas()
     {
-        return $this->of_contas->contas_do_usuario((int) $this->session->userdata('user_id'), $this->ion_auth->is_admin());
+        return $this->of_contas->contas_do_usuario((int) $this->session->userdata('user_id'),
+            $this->of_contas->ve_todas((int) $this->session->userdata('user_id'), $this->ion_auth->is_admin()));
     }
 
     private function responder_json($dados, $status = 200)

@@ -159,6 +159,51 @@ class Open_finance_contas_model extends CI_Model {
         $this->db->where('id', (int) $id)->update(self::TABELA, $campos);
     }
 
+    // Grupos da equipe que veem o Open Finance de todos os clientes (início do nome, sem acento e minúsculo; os mesmos
+    // grupos-padrão das Mensagens): administradores, desenvolvedores, financeiro, supervisores e suporte.
+    const GRUPOS_EQUIPE = array('admin', 'desenvolv', 'financ', 'supervis', 'suport');
+
+    /** Acesso ao menu Open Finance: admin, grupo da equipe (GRUPOS_EQUIPE) ou usuário de unidade com a habilitação vigente. */
+    public function pode_acessar($user_id, $is_admin = false)
+    {
+        return $this->ve_todas($user_id, $is_admin) || $this->usuario_habilitado($user_id);
+    }
+
+    /** Admin e grupos da equipe veem as contas de todos os clientes; os demais, só as das próprias unidades. */
+    public function ve_todas($user_id, $is_admin = false)
+    {
+        return $is_admin || $this->equipe($user_id);
+    }
+
+    /** O usuário está num grupo da equipe (GRUPOS_EQUIPE) da empresa ID_EMPRESA_OPEN_FINANCE. */
+    public function equipe($user_id)
+    {
+        static $cache = array();
+        $user_id = (int) $user_id;
+        if (isset($cache[$user_id])) {
+            return $cache[$user_id];
+        }
+        $cache[$user_id] = false;
+        $grupos = $this->db->query("SELECT g.name FROM users_groups ug JOIN `groups` g ON g.id = ug.group_id
+            WHERE ug.user_id = ? AND g.empresa_id = ?", array($user_id, ID_EMPRESA_OPEN_FINANCE))->result();
+        foreach ($grupos as $g) {
+            $nome = self::sem_acento($g->name);
+            foreach (self::GRUPOS_EQUIPE as $inicio) {
+                if (strpos($nome, $inicio) === 0) {
+                    return $cache[$user_id] = true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static function sem_acento($texto)
+    {
+        $texto = mb_strtolower(trim((string) $texto), 'UTF-8');
+        return str_replace(array('á', 'à', 'â', 'ã', 'é', 'ê', 'í', 'ó', 'ô', 'õ', 'ú', 'ü', 'ç'),
+            array('a', 'a', 'a', 'a', 'e', 'e', 'i', 'o', 'o', 'o', 'u', 'u', 'c'), $texto);
+    }
+
     /**
      * O usuário tem o Open Finance: alguma unidade a que ele está vinculado (user_unidade) é de um grupo com a habilitação
      * vigente do produto SAX - OpenFinance (Habilitações > Produtos). É o que libera o menu lateral Open Finance.
