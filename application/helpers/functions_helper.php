@@ -810,7 +810,7 @@ if ( ! function_exists('get_upload_config'))
         $retencao = get_chamado_anexo_retencao();
         $max_size = $retencao['max_mb']; // Limite para vídeos e arquivos grandes (arquivos > 5MB expiram em 7 dias)
         $config['upload_path']          = './upload/anexo/';
-        $config['allowed_types']        = 'jpg|png|gif|jpeg|bmp|pdf|txt|csv|rtf|doc|docx|odt|xls|xlsx|xlsm|xlsb|ods|ppt|pptx|pps|ppsx|odp|zip|rar|mp4|webm|mov|avi|mkv|m4v|wmv|mpeg|mpg|3gp|ogv';
+        $config['allowed_types']        = 'jpg|png|gif|jpeg|bmp|pdf|txt|csv|json|rtf|doc|docx|odt|xls|xlsx|xlsm|xlsb|ods|ppt|pptx|pps|ppsx|odp|zip|rar|mp4|webm|mov|avi|mkv|m4v|wmv|mpeg|mpg|3gp|ogv';
         $config['max_size']             = 1024 * $max_size;
         return $config;
     }

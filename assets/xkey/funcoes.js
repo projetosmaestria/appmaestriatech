@@ -434,7 +434,7 @@ function add_resposta(tipo, chamado_id) {
     }
     if(tipo == 2) {
       var cfg = window.CHAMADO_ANEXO_CONFIG || {
-        tipos: ['jpg','png','gif','jpeg','bmp','pdf','txt','csv','rtf','doc','docx','odt','xls','xlsx','xlsm','xlsb','ods','ppt','pptx','pps','ppsx','odp','zip','rar','mp4','webm','mov','avi','mkv','m4v','wmv','mpeg','mpg','3gp','ogv'],
+        tipos: ['jpg','png','gif','jpeg','bmp','pdf','txt','csv','json','rtf','doc','docx','odt','xls','xlsx','xlsm','xlsb','ods','ppt','pptx','pps','ppsx','odp','zip','rar','mp4','webm','mov','avi','mkv','m4v','wmv','mpeg','mpg','3gp','ogv'],
         max_mb: 100,
         max_bytes: 100 * 1024 * 1024,
         retencao_mb: 5,
