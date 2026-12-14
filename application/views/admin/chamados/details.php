@@ -443,6 +443,9 @@ $anexo_tipos_lista = explode('|', $anexo_upload_cfg['allowed_types']);
                             <?php if (@$acesso_edit == true) { ?>
                                 <a href="<?php echo base_url('chamados/edit/' . $chamado->id) ?>" class="btn btn-default"><i class="fa fa-edit" aria-hidden="true"></i> <?php echo lang('chamados_edit') ?></a>
                             <?php } ?>
+                            <?php if ($this->ion_auth->has_permissao('auditorias', 'index')) { ?>
+                                <a href="<?php echo base_url('auditorias?q=' . rawurlencode('Chamado #' . (int) $chamado->id . ' (')) ?>" class="btn btn-default" title="Quem incluiu, alterou ou excluiu o quê neste chamado (dados, diálogos, anexos e apontamentos)"><i class="fa fa-history" aria-hidden="true"></i> Histórico de alterações</a>
+                            <?php } ?>
                             <?php if (@$acesso_imprimir == true) { ?>
                                 <a href="<?php echo base_url('chamados/imprimir/' . $chamado->id) ?>" class="btn btn-default"><i class="fa fa-print" aria-hidden="true"></i> <?php echo lang('chamados_imprimir') ?></a>
                             <?php } ?>

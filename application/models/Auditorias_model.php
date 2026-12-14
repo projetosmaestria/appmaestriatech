@@ -72,14 +72,33 @@ class Auditorias_model extends CI_Model {
         if (!empty($filtros['metodo'])) {
             $this->db->where('a.metodo', $filtros['metodo']);
         }
+        if (!empty($filtros['acao'])) {
+            $this->db->where('a.acao', $filtros['acao']);
+        }
+        if (!empty($filtros['tabela'])) {
+            $this->db->where('a.tabela', $filtros['tabela']);
+        }
+        if (!empty($filtros['registro_id'])) {
+            $this->db->where('a.registro_id', (int) $filtros['registro_id']);
+        }
         if (!empty($filtros['q'])) {
             $this->db->like('a.obs', $filtros['q']);
         }
     }
 
+    // Um registro da empresa da sessão, com o mesmo filtro de permissões da listagem.
+    public function detalhe($id, $permissoes)
+    {
+        $this->db->select("a.*, CONCAT_WS(' ', u.first_name, u.last_name) AS usuario, u.email", false);
+        $this->filtros_lista(array(), $permissoes);
+        $this->db->where('a.id', (int) $id);
+        return $this->db->get()->row();
+    }
+
     public function lista($filtros, $permissoes, $inicio, $quantidade, $direcao)
     {
-        $this->db->select("a.id, a.user_id, a.controlador, a.metodo, a.obs, a.created_at, CONCAT_WS(' ', u.first_name, u.last_name) AS usuario, u.email", false);
+        // a.*: tabela, registro_id, acao, alteracoes e ip só existem depois de sql/2026-12-14_auditoria_detalhada.sql.
+        $this->db->select("a.*, CONCAT_WS(' ', u.first_name, u.last_name) AS usuario, u.email", false);
         $this->filtros_lista($filtros, $permissoes);
         $this->db->order_by('a.id', $direcao === 'asc' ? 'ASC' : 'DESC');
         $this->db->limit((int) $quantidade, (int) $inicio);
