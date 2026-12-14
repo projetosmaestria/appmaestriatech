@@ -85,19 +85,20 @@ class Open_finance_xkey {
 
     /**
      * Cadastra a conta na TecnoSpeed e grava como ativa. $d: unidade_id, cnpj_pagador (vazio = o da unidade), apelido,
-     * banco, agencia, agencia_digito, conta, conta_digito. Lança RuntimeException com a mensagem para a tela.
+     * banco, agencia, agencia_digito, conta, conta_digito. Lança RuntimeException com a mensagem para a tela e, no código,
+     * o status HTTP para a API (422 campos, 403 sem licença, 409 sem vaga ou já cadastrada, 502/503 TecnoSpeed).
      */
     public function habilitar($d, $user_id)
     {
         $unidade = $this->CI->of_contas->unidade((int) $d['unidade_id']);
         if (!$unidade) {
-            throw new RuntimeException('Escolha a unidade do cliente.');
+            throw new RuntimeException('Escolha a unidade do cliente.', 422);
         }
         $doc_unidade = Open_finance_contas_model::documento_da_unidade($unidade);
         $pagador = Open_finance_contas_model::digitos($d['cnpj_pagador']) ?: $doc_unidade;
         $grupo = Open_finance_contas_model::grupo($doc_unidade);
         if ($grupo === '' || Open_finance_contas_model::grupo($pagador) !== $grupo) {
-            throw new RuntimeException('O CNPJ do titular da conta precisa ser da unidade ou de uma filial dela (mesma raiz de CNPJ).');
+            throw new RuntimeException('O CNPJ do titular da conta precisa ser da unidade ou de uma filial dela (mesma raiz de CNPJ).', 422);
         }
         $banco = Open_finance_contas_model::digitos($d['banco']);
         $agencia = Open_finance_contas_model::digitos($d['agencia']);
@@ -109,29 +110,29 @@ class Open_finance_xkey {
         if ($agencia === '') { $faltando[] = 'agência'; }
         if ($conta === '') { $faltando[] = 'conta'; }
         if ($faltando) {
-            throw new RuntimeException('Preencha: ' . implode(', ', $faltando) . '.');
+            throw new RuntimeException('Preencha: ' . implode(', ', $faltando) . '.', 422);
         }
         $agencia_tela = ltrim($agencia, '0') . ($agencia_dv !== '' ? '-' . $agencia_dv : '');
         $conta_tela = ltrim($conta, '0') . ($conta_dv !== '' ? '-' . $conta_dv : '');
         $existente = $this->CI->of_contas->por_dados($pagador, $banco, $agencia_tela, $conta_tela);
         if ($existente) {
-            throw new RuntimeException('Esta conta já está cadastrada no Open Finance' . ($existente->situacao === 'A' ? '.' : ' (inativa): reative-a na lista.'));
+            throw new RuntimeException('Esta conta já está cadastrada no Open Finance' . ($existente->situacao === 'A' ? '.' : ' (inativa): reative-a na lista.'), 409);
         }
 
         if (!$this->CI->of_contas->travar(self::TRAVA_LIMITE)) {
-            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.');
+            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.', 409);
         }
         try {
             $uso = $this->uso($grupo);
             if ($uso['limite'] <= 0) {
-                throw new RuntimeException('Este cliente não tem licença vigente do Open Finance (produto SAX - OpenFinance, módulo OpenFinance).');
+                throw new RuntimeException('Este cliente não tem licença vigente do Open Finance (produto SAX - OpenFinance, módulo OpenFinance).', 403);
             }
             if ($uso['falha'] !== '') {
-                throw new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.');
+                throw new RuntimeException('Não foi possível contar as contas do SAX Web ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
             }
             if ($uso['usadas'] + 1 > $uso['limite']) {
                 throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso ('
-                    . $uso['aqui'] . ' aqui' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no MaestriaTech ERP' : '') . '). Aumente a quantidade do módulo OpenFinance na habilitação ou inative uma conta.');
+                    . $uso['aqui'] . ' no Xkey Chamados' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no SAX Web ERP' : '') . '). Aumente a quantidade do módulo OpenFinance na habilitação ou inative uma conta.', 409);
             }
 
             // Pagador (titular). Já cadastrado: só garante o extrato ativo.
@@ -149,7 +150,7 @@ class Open_finance_xkey {
             if ($r['erro'] !== '') {
                 $r2 = $this->ts()->requisitar('PUT', '/payer', $pagador, array('statementActived' => true));
                 if ($r2['erro'] !== '') {
-                    throw new RuntimeException('A TecnoSpeed recusou o cadastro do titular: ' . $r['erro'] . ' / ' . $r2['erro']);
+                    throw new RuntimeException('A TecnoSpeed recusou o cadastro do titular: ' . $r['erro'] . ' / ' . $r2['erro'], 502);
                 }
             }
 
@@ -164,16 +165,16 @@ class Open_finance_xkey {
             }
             $r = $this->ts()->requisitar('POST', '/account', $pagador, array($dados_conta));
             if ($r['erro'] !== '') {
-                throw new RuntimeException('A TecnoSpeed recusou o cadastro da conta: ' . $r['erro']);
+                throw new RuntimeException('A TecnoSpeed recusou o cadastro da conta: ' . $r['erro'], 502);
             }
             $j = $r['json'];
             $acc = is_array($j) && isset($j['accounts'][0]) && is_array($j['accounts'][0]) ? $j['accounts'][0] : (is_array($j) ? $j : array());
             $hash = isset($acc['accountHash']) ? trim((string) $acc['accountHash']) : '';
             if ($hash === '') {
-                throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.');
+                throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.', 502);
             }
             if ($this->CI->of_contas->por_hash_existe($hash)) {
-                throw new RuntimeException('Esta conta já está no Open Finance da TecnoSpeed com outro cadastro aqui. Confira a lista de contas.');
+                throw new RuntimeException('Esta conta já está no Open Finance da TecnoSpeed com outro cadastro aqui. Confira a lista de contas.', 409);
             }
             return $this->CI->of_contas->incluir(array(
                 'unidade_id' => (int) $unidade->id, 'grupo' => $grupo, 'cnpj_pagador' => $pagador,
@@ -192,7 +193,7 @@ class Open_finance_xkey {
     public function reativar($conta, $user_id)
     {
         if (!$this->CI->of_contas->travar(self::TRAVA_LIMITE)) {
-            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.');
+            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.', 409);
         }
         try {
             $uso = $this->uso($conta->grupo);

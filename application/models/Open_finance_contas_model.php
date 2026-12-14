@@ -325,6 +325,54 @@ class Open_finance_contas_model extends CI_Model {
     }
 
     /* ---------------------------------------------------------------------
+     * Token da API (api/open_finance/*, controllers/Open_finance_api.php): um por unidade (CNPJ)
+     * ------------------------------------------------------------------- */
+
+    const TABELA_TOKENS = 'open_finance_tokens';
+
+    /** Token da unidade; sem token, gera um quando $criar. Devolve '' sem token. */
+    public function token_da_unidade($unidade_id, $criar = true)
+    {
+        $l = $this->db->select('token')->get_where(self::TABELA_TOKENS, array('unidade_id' => (int) $unidade_id), 1)->row();
+        if ($l) {
+            return (string) $l->token;
+        }
+        return $criar ? $this->gerar_token($unidade_id) : '';
+    }
+
+    /** Gera um token novo para a unidade (o anterior para de valer). */
+    public function gerar_token($unidade_id, $user_id = null)
+    {
+        $token = bin2hex(function_exists('random_bytes') ? random_bytes(24) : openssl_random_pseudo_bytes(24));
+        $this->db->query("INSERT INTO " . self::TABELA_TOKENS . " (unidade_id, token, criado_em, criado_por) VALUES (?, ?, NOW(), ?)
+            ON DUPLICATE KEY UPDATE token = VALUES(token), criado_em = VALUES(criado_em), criado_por = VALUES(criado_por), ultimo_uso_em = NULL",
+            array((int) $unidade_id, $token, $user_id ? (int) $user_id : null));
+        return $token;
+    }
+
+    /** Unidade (da empresa ID_EMPRESA_OPEN_FINANCE) dona do token, ou null. Anota o uso. */
+    public function unidade_do_token($token)
+    {
+        $token = (string) $token;
+        if (!preg_match('/^[0-9a-f]{48}$/', $token)) {
+            return null;
+        }
+        $l = $this->db->get_where(self::TABELA_TOKENS, array('token' => $token), 1)->row();
+        if (!$l) {
+            return null;
+        }
+        $this->db->where('id', $l->id)->update(self::TABELA_TOKENS, array('ultimo_uso_em' => date('Y-m-d H:i:s')));
+        return $this->unidade($l->unidade_id);
+    }
+
+    /** Contas da unidade, ativas e inativas, sem os dados internos da rotina. */
+    public function contas_para_api($unidade_id)
+    {
+        return $this->db->query("SELECT c.*, (SELECT MAX(t.data) FROM " . self::TABELA_TRANSACOES . " t WHERE t.conta_id = c.id) AS ultima_transacao
+            FROM " . self::TABELA . " c WHERE c.unidade_id = ? ORDER BY c.situacao, c.id", array((int) $unidade_id))->result();
+    }
+
+    /* ---------------------------------------------------------------------
      * Travas nomeadas (limite de contas e rotina automática sem execução dupla)
      * ------------------------------------------------------------------- */
 

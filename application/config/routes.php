@@ -93,3 +93,8 @@ $route['menu/(:any)']                           = 'menus/$1';
 // Rotas V2 para Groups
 $route['v2/groups'] = 'groups/index';
 $route['v2/groups/(:any)'] = 'groups/$1';
+
+/* Open Finance: API do extrato bancário para outros sistemas (X-Cnpj + X-Token; controllers/Open_finance_api.php) */
+$route['api/open_finance/conta']                = 'open_finance_api/conta';
+$route['api/open_finance/contas']               = 'open_finance_api/contas';
+$route['api/open_finance/extrato']              = 'open_finance_api/extrato';

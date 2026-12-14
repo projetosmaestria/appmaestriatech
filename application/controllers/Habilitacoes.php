@@ -286,6 +286,11 @@ class Habilitacoes extends Admin_Controller {
             $this->responder_json(array('erro' => true, 'msg' => 'Não foi possível salvar a habilitação. Tente novamente.'), 500);
             return;
         }
+        // SAX - OpenFinance: a unidade ganha o token da API do Open Finance (api/open_finance/*), se ainda não tiver
+        if ((int) $produto->id === ID_PRODUTO_OPEN_FINANCE) {
+            $this->load->model('open_finance_contas_model', 'of_contas');
+            $this->of_contas->token_da_unidade($cliente->id);
+        }
         $this->responder_json(array(
             'erro' => false,
             'id' => (int) $salvo,
@@ -364,7 +369,29 @@ class Habilitacoes extends Admin_Controller {
             );
         }
         $this->responder_json(array('erro' => false, 'contas' => $contas, 'limite' => (int) $licenca['limite'], 'saxweb' => (bool) $licenca['saxweb'],
-            'ativas_grupo' => $this->of_contas->ativas($grupo), 'unidades_grupo' => count($licenca['unidades'])));
+            'ativas_grupo' => $this->of_contas->ativas($grupo), 'unidades_grupo' => count($licenca['unidades']),
+            // API do Open Finance (api/open_finance/*): CNPJ desta unidade + token
+            'api_cnpj' => Open_finance_contas_model::documento_da_unidade($this->of_contas->unidade($cliente->id)),
+            'api_token' => $this->of_contas->token_da_unidade($cliente->id),
+            'api_url' => base_url('api/open_finance/conta')));
+    }
+
+    // Gera outro token da API do Open Finance para a unidade (o anterior para de valer)
+    public function open_finance_token()
+    {
+        if (!$this->pode_gerenciar()) {
+            return;
+        }
+        $cliente = $this->habilitacoes_model->get_cliente((int) $this->input->post('id_cliente'));
+        if (!$cliente) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Cliente não encontrado na empresa selecionada.'), 404);
+            return;
+        }
+        $user_id = (int) $this->session->userdata('user_id');
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $this->of_contas->gerar_token($cliente->id, $user_id);
+        log_message('info', 'Open Finance: token da API trocado para o cliente ' . $cliente->id . ' pelo usuário ' . $user_id);
+        $this->responder_json(array('erro' => false, 'msg' => 'Token novo gerado: o anterior parou de valer. Passe o novo ao sistema que usa a API.'));
     }
 
     // Uso da licença na hora, com as contas do MaestriaTech ERP na TecnoSpeed

@@ -783,6 +783,18 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 topo.append($('<a href="#" class="js-of-uso"> conferir com o ERP</a>'));
             }
             painel.append(topo);
+            if (r.api_token) {
+                // API do Open Finance (api/open_finance/*): outro sistema usa o CNPJ e o token para cadastrar a conta e buscar o extrato
+                var api = el('div', 'habil-of-api');
+                api.append(el('div', 'habil-of-subtitulo', 'API do Open Finance (outros sistemas)'));
+                api.append(el('div', 'text-muted habil-of-info', 'POST ' + r.api_url + ' · X-Cnpj: ' + r.api_cnpj));
+                var l = el('div', 'habil-of-l1');
+                l.append(el('code', '', 'X-Token: ' + r.api_token.substr(0, 6) + '…' + r.api_token.substr(-4)));
+                l.append($('<a href="#" class="js-of-copiar"></a>').attr('data-link', r.api_token).append('<i class="fa fa-copy"></i> ').append(document.createTextNode('Copiar token')));
+                l.append($('<button type="button" class="btn btn-default btn-xs js-of-token"><i class="fa fa-refresh"></i> Gerar novo</button>'));
+                api.append(l);
+                painel.append(api);
+            }
             if (r.limite <= 0) {
                 painel.append(el('p', 'text-red', 'Sem quantidade liberada: informe a quantidade de contas no módulo OpenFinance (Editar) com a habilitação vigente.'));
             }
@@ -867,6 +879,16 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 .fail(function(xhr) { ofCarregar(painel, ofErro(xhr, 'Não foi possível alterar a conta.'), 'danger'); });
         });
 
+        modal.on('click', '.js-of-token', function() {
+            var botao = $(this);
+            var painel = botao.closest('.habil-card-of');
+            if (!window.confirm('Gerar outro token da API do Open Finance? O atual para de valer na hora e o sistema que usa a API precisa receber o novo.')) { return; }
+            botao.prop('disabled', true);
+            $.post(urlBase + 'open_finance_token', {id_cliente: clienteAtual.id}, null, 'json')
+                .done(function(r) { ofCarregar(painel, r.msg); })
+                .fail(function(xhr) { ofCarregar(painel, ofErro(xhr, 'Não foi possível gerar o token.'), 'danger'); });
+        });
+
         modal.on('click', '.js-of-uso', function(event) {
             event.preventDefault();
             var link = $(this).text(' conferindo...');
@@ -937,6 +959,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .habil-of-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
     .habil-of-l1 .btn { margin-left: auto; }
     .habil-of-info { font-size: 12px; }
+    .habil-of-api { margin-bottom: 8px; padding: 6px 8px; background: #f7f9fb; border: 1px solid #eef0f2; border-radius: 3px; }
+    .habil-of-api .habil-of-subtitulo { margin-bottom: 2px; }
     .habil-of-form { margin-top: 10px; padding-top: 8px; border-top: 1px solid #eef0f2; }
     .habil-of-subtitulo { font-weight: 600; margin-bottom: 6px; }
     .habil-of-alerta { margin-bottom: 8px; padding: 8px 12px; word-break: break-all; }
