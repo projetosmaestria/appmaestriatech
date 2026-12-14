@@ -1308,8 +1308,8 @@ class Users extends Admin_Controller {
 		$this->load->helper('string');
 		$key   = random_string('alnum', 8);
 		$value = random_string('alnum', 20);
-		$this->session->set_flashdata('csrfkey', $key);
-		$this->session->set_flashdata('csrfvalue', $value);
+		// Fica na sessão comum: a flashdata expirava com o polling do cabeçalho e o salvar caía em "An Error Was Encountered".
+		$this->session->set_userdata(array('users_csrf_key' => $key, 'users_csrf_value' => $value));
 
 		return array($key => $value);
 	}
@@ -1317,14 +1317,10 @@ class Users extends Admin_Controller {
 
 	private function _valid_csrf_nonce()
 	{
-		if ($this->input->post($this->session->flashdata('csrfkey')) !== FALSE && $this->input->post($this->session->flashdata('csrfkey')) == $this->session->flashdata('csrfvalue'))
-		{
-			return TRUE;
-		}
-		else
-		{
-			return FALSE;
-		}
+		$key = $this->session->userdata('users_csrf_key');
+		$value = $this->session->userdata('users_csrf_value');
+
+		return $key && $value && $this->input->post($key) === $value;
 	}
 
 	public function server_side() {
