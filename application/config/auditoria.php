@@ -25,6 +25,8 @@ $config['auditoria'] = array(
         'chamado_notificacao', '_notificacoes', '_notificacao_leitura', 'novidades_leituras',
         'iugu_fila_execucao', 'kanban_discord_envio', 'envios_sms', 'sincronizacao_status',
         'aluno_device', 'aluno_device_historico', 'chamado_commit_git', 'kanban_tarefa_hist',
+        // Cópia do cartão do kanban por usuário: refeita a cada gravação do chamado (o cartão em si é kanban_tarefa).
+        'kanban_tarefa_user',
         'log_controle', '_log', 'open_finance_transacoes',
     ),
     // Mensagens: conversa privada (só os participantes podem ler) e muitas gravações de leitura/digitando.
