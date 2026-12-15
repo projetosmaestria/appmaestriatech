@@ -416,35 +416,8 @@ class Habilitacoes extends Admin_Controller {
         $this->responder_json(array('erro' => false, 'uso' => $this->open_finance_xkey->uso($grupo)));
     }
 
-    // Cadastra a conta do cliente na TecnoSpeed e devolve o link do conector
-    public function open_finance_incluir()
-    {
-        if (!$this->pode_gerenciar()) {
-            return;
-        }
-        $cliente = $this->habilitacoes_model->get_cliente((int) $this->input->post('id_cliente'));
-        if (!$cliente) {
-            $this->responder_json(array('erro' => true, 'msg' => 'Cliente não encontrado na empresa selecionada.'), 404);
-            return;
-        }
-        $user_id = (int) $this->session->userdata('user_id');
-        session_write_close();
-        @set_time_limit(180);
-        $this->load->library('open_finance_xkey');
-        $dados = array('unidade_id' => (int) $cliente->id);
-        foreach (array('cnpj_pagador', 'apelido', 'banco', 'agencia', 'agencia_digito', 'conta', 'conta_digito') as $campo) {
-            $dados[$campo] = (string) $this->input->post($campo);
-        }
-        try {
-            $conta = $this->open_finance_xkey->habilitar($dados, $user_id);
-        } catch (RuntimeException $e) {
-            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 422);
-            return;
-        }
-        log_message('info', 'Open Finance: conta ' . $conta->id . ' cadastrada para o cliente ' . $cliente->id . ' pelo usuário ' . $user_id);
-        $this->responder_json(array('erro' => false, 'id' => (int) $conta->id, 'link_conector' => (string) $conta->link_conector,
-            'msg' => 'Conta cadastrada na TecnoSpeed. Envie o link do conector ao titular para o consentimento no banco; depois que o banco liberar, o extrato começa a chegar sozinho.'));
-    }
+    // Não há cadastro de conta pelo Xkey Chamados: as contas entram só pela API do Open Finance (Open_finance_api),
+    // com o token da unidade e até a quantidade do módulo OpenFinance da habilitação.
 
     // Inativa (libera a vaga e para a busca do extrato) ou reativa (só com vaga) uma conta do cliente
     public function open_finance_situacao()

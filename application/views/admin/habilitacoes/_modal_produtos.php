@@ -230,9 +230,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 botoes.append($('<button type="button" class="btn btn-default btn-xs js-status" data-status="N"><i class="fa fa-ban"></i> Desabilitar</button>'));
             }
             if (item.open_finance) {
-                botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas"><i class="fa fa-bank"></i> Contas bancárias</button>'));
-                // Atalho para o token da API (fica no mesmo painel, na seção "API do Open Finance")
-                botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas" data-foco="api"><i class="fa fa-key"></i> Token da API</button>'));
+                // Um botão só: o painel mostra o token da API e, abaixo, as contas já cadastradas pela API
+                botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas" data-foco="api"><i class="fa fa-key"></i> Ver Token API</button>'));
             }
             botoes.append($('<button type="button" class="btn btn-default btn-xs js-app"><i class="fa fa-plug"></i> Dados do APP</button>'));
             if (item.historico.length) {
@@ -774,7 +773,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 .fail(function(xhr) { painel.empty().append(el('div', 'text-red', ofErro(xhr, 'Não foi possível carregar as contas.'))); });
         }
 
-        // Aberto pelo botão "Token da API": leva até a seção da API
+        // Aberto pelo botão "Ver Token API": leva até a seção da API
         function ofFocar(painel) {
             var api = painel.find('.habil-of-api');
             if (painel.data('foco') === 'api' && api.length) { api[0].scrollIntoView({block: 'nearest'}); }
@@ -837,26 +836,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             });
             painel.append(lista);
 
-            if (r.limite > 0) {
-                var form = $('<form class="habil-of-form" autocomplete="off"></form>');
-                form.append(el('div', 'habil-of-subtitulo', 'Adicionar conta'));
-                var linha1 = el('div', 'row');
-                linha1.append(el('div', 'col-sm-6 form-group').append(el('label', '', 'Nome da conta para o cliente')).append($('<input type="text" name="apelido" class="form-control input-sm" maxlength="100" placeholder="Ex.: Itaú movimento">')));
-                linha1.append(el('div', 'col-sm-6 form-group').append(el('label', '', 'CNPJ/CPF do titular')).append($('<input type="text" name="cnpj_pagador" class="form-control input-sm" maxlength="18" placeholder="Em branco: o do cliente">')));
-                form.append(linha1);
-                var linha2 = el('div', 'row');
-                linha2.append(el('div', 'col-sm-2 form-group').append(el('label', '', 'Banco *')).append($('<input type="text" name="banco" class="form-control input-sm" maxlength="3" placeholder="341">')));
-                linha2.append(el('div', 'col-sm-3 form-group').append(el('label', '', 'Agência *')).append($('<input type="text" name="agencia" class="form-control input-sm" maxlength="10">')));
-                linha2.append(el('div', 'col-sm-2 form-group').append(el('label', '', 'Dígito')).append($('<input type="text" name="agencia_digito" class="form-control input-sm" maxlength="2">')));
-                linha2.append(el('div', 'col-sm-3 form-group').append(el('label', '', 'Conta *')).append($('<input type="text" name="conta" class="form-control input-sm" maxlength="20">')));
-                linha2.append(el('div', 'col-sm-2 form-group').append(el('label', '', 'Dígito')).append($('<input type="text" name="conta_digito" class="form-control input-sm" maxlength="2">')));
-                form.append(linha2);
-                var rodape = el('div', 'habil-form-rodape');
-                rodape.append(el('span', 'text-red habil-form-erro'));
-                rodape.append($('<button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-plus"></i> Cadastrar na TecnoSpeed</button>'));
-                form.append(rodape);
-                painel.append(form);
-            }
+            // As contas não são cadastradas aqui: entram só pelo Open Finance (API com o token), até a quantidade
+            // em "Usuários" do módulo OpenFinance da habilitação
+            painel.append(el('div', 'text-muted habil-of-info habil-of-rodape', 'As contas são cadastradas pelo sistema do cliente, pela API do Open Finance com o token desta unidade, até '
+                + r.limite + ' conta(s) (a quantidade em "Usuários" do módulo OpenFinance). Para liberar mais contas, aumente essa quantidade na habilitação.'));
         }
 
         modal.on('click', '.js-of-contas', function() {
@@ -872,21 +855,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             ofCarregar(painel);
         });
 
-        modal.on('submit', '.habil-of-form', function(event) {
-            event.preventDefault();
-            var form = $(this);
-            var painel = form.closest('.habil-card-of');
-            var erro = form.find('.habil-form-erro').text('Cadastrando na TecnoSpeed...');
-            var botao = form.find('button[type="submit"]').prop('disabled', true);
-            $.post(urlBase + 'open_finance_incluir', form.serialize() + '&id_cliente=' + encodeURIComponent(clienteAtual.id), null, 'json')
-                .done(function(r) {
-                    ofCarregar(painel, r.msg + (r.link_conector ? ' Link do conector: ' + r.link_conector : ''));
-                })
-                .fail(function(xhr) {
-                    erro.text(ofErro(xhr, 'Não foi possível cadastrar a conta.'));
-                    botao.prop('disabled', false);
-                });
-        });
 
         modal.on('click', '.js-of-situacao', function() {
             var botao = $(this);
@@ -981,7 +949,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .habil-of-info { font-size: 12px; }
     .habil-of-api { margin-bottom: 8px; padding: 6px 8px; background: #f7f9fb; border: 1px solid #eef0f2; border-radius: 3px; }
     .habil-of-api .habil-of-subtitulo { margin-bottom: 2px; }
-    .habil-of-form { margin-top: 10px; padding-top: 8px; border-top: 1px solid #eef0f2; }
+    .habil-of-rodape { margin-top: 10px; padding-top: 8px; border-top: 1px solid #eef0f2; }
     .habil-of-subtitulo { font-weight: 600; margin-bottom: 6px; }
     .habil-of-alerta { margin-bottom: 8px; padding: 8px 12px; word-break: break-all; }
     .habil-app-form .form-group { margin-bottom: 8px; }

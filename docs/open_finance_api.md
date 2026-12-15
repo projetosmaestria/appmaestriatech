@@ -14,8 +14,12 @@ pelo endereço dele. Não tem relação com o SAX Web ERP nem com as contas vinc
 1. Cadastre a unidade (filial) do cliente.
 2. Em Habilitações, habilite o produto **SAX - OpenFinance** para a unidade: período e, no módulo OpenFinance, a
    quantidade de contas bancárias (ex.: 3). Ao salvar, a unidade ganha o token.
-3. No card do produto, clique em **Contas bancárias**: o quadro **API do Open Finance** mostra o endereço, o CNPJ e o
-   token (**Copiar token**; **Gerar novo** troca o token e o anterior para de valer na hora).
+3. No card do produto, clique em **Ver Token API**: o quadro **API do Open Finance** mostra o endereço e o token
+   (**Gerar token** quando a unidade ainda não tem; **Copiar token**; **Gerar novo** troca o token e o anterior para de
+   valer na hora). Abaixo dele ficam as contas já cadastradas, com Inativar/Reativar.
+
+As contas **não são cadastradas pelo Xkey Chamados**: entram só pela API (`POST /conta`), até a quantidade em
+"Usuários" do módulo OpenFinance (com 5, cabem 5 contas).
 
 As vagas são somadas entre a matriz e as filiais (mesma raiz de CNPJ). Se o cliente também tem o SAX Web ERP vigente,
 as contas ativas pelo ERP também ocupam vaga.
@@ -122,7 +126,7 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 ## Testar no Postman
 
 1. Crie um ambiente com as variáveis `url` = `https://app.xkeysti.com.br/v2` (ou `http://localhost/saxwebv2`),
-   `token` (copiado do card da habilitação, botão Token da API) e `cnpj` (CNPJ do titular da conta a testar).
+   `token` (copiado do card da habilitação, botão Ver Token API) e `cnpj` (CNPJ do titular da conta a testar).
 2. Em cada requisição, na aba **Headers**: `X-Cnpj` = `{{cnpj}}` e `X-Token` = `{{token}}`. Para uma conta de outra
    empresa com o token da matriz, troque só o `cnpj` e mande `titular_nome` no corpo do cadastro.
 3. **Vagas e contas**: `GET {{url}}/api/open_finance/contas`.
@@ -136,5 +140,5 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 8. Erros: token errado (401), sem o campo `conta` (422), conta além da quantidade habilitada (409).
 
 Atenção: o cadastro (passo 4) é real, na TecnoSpeed, e ocupa uma vaga da licença. Para testar sem cliente, use uma
-unidade de teste com o produto habilitado e uma conta da própria Xkey; ao terminar, inative a conta no card para
+unidade de teste com o produto habilitado e uma conta da própria Xkey; ao terminar, inative a conta no card (Ver Token API) para
 liberar a vaga.
