@@ -32,17 +32,21 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         <?php } else { ?>
             <div class="box">
                 <div class="box-header with-border eb-toolbar">
-                    <?php if (count($unidades) > 1) { ?>
-                        <select id="eb-unidade" class="form-control eb-conta" title="Unidade">
-                            <option value="">Todas as unidades</option>
-                            <?php foreach ($unidades as $id => $nome) { ?>
-                                <option value="<?php echo (int) $id ?>"><?php echo html_escape($nome) ?></option>
-                            <?php } ?>
-                        </select>
+                    <?php $com_filtro = count($unidades) > 1; ?>
+                    <?php if ($com_filtro) { ?>
+                        <div class="eb-combo" id="eb-unidade-combo">
+                            <input type="text" id="eb-unidade-busca" class="form-control" placeholder="Digite ou escolha a unidade" autocomplete="off" title="Unidade">
+                            <i class="fa fa-caret-down eb-combo-seta"></i>
+                            <ul class="eb-combo-lista" id="eb-unidade-lista" style="display:none"></ul>
+                        </div>
                     <?php } ?>
-                    <select id="eb-conta" class="form-control eb-conta">
-                        <?php foreach ($contas as $c) { ?>
-                            <option value="<?php echo (int) $c['id'] ?>"><?php echo html_escape($c['nome']) ?></option>
+                    <select id="eb-conta" class="form-control eb-conta" <?php echo $com_filtro ? 'disabled' : '' ?>>
+                        <?php if ($com_filtro) { ?>
+                            <option value="">Selecione uma unidade</option>
+                        <?php } else { ?>
+                            <?php foreach ($contas as $c) { ?>
+                                <option value="<?php echo (int) $c['id'] ?>"><?php echo html_escape($c['nome']) ?></option>
+                            <?php } ?>
                         <?php } ?>
                     </select>
                     <label class="eb-rotulo" for="eb-inicio">De</label>
@@ -198,6 +202,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .eb-valor { text-align: right; white-space: nowrap; font-family: Consolas, monospace; }
     .eb-sub { font-size: 12px; color: #777; }
     .eb-vazio { padding: 40px !important; text-align: center; color: #777; }
+    .eb-combo { position: relative; min-width: 260px; max-width: 380px; flex: 0 1 320px; }
+    .eb-combo input { padding-right: 26px; }
+    .eb-combo-seta { position: absolute; right: 10px; top: 10px; color: #777; pointer-events: none; }
+    .eb-combo-lista { position: absolute; z-index: 1050; left: 0; right: 0; top: 100%; max-height: 280px; overflow-y: auto; margin: 2px 0 0; padding: 4px 0;
+        list-style: none; background: #fff; border: 1px solid #d2d6de; border-radius: 4px; box-shadow: 0 6px 16px rgba(0, 0, 0, .15); }
+    .eb-combo-lista li { padding: 6px 12px; cursor: pointer; }
+    .eb-combo-lista li:hover, .eb-combo-lista li.is-ativo { background: #3c8dbc; color: #fff; }
+    .eb-combo-lista li.is-vazio { color: #999; cursor: default; background: none; }
     .eb-abas { display: flex; gap: 4px; margin-bottom: 15px; border-bottom: 1px solid #d2d6de; }
     .eb-abas a { padding: 8px 16px; color: #555; border-bottom: 3px solid transparent; margin-bottom: -1px; font-weight: 600; }
     .eb-abas a:hover { color: #3c8dbc; }
@@ -283,33 +295,103 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $('#eb-fim').val(iso(hoje));
         $('#eb-inicio').val(iso(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 30)));
         $('#eb-conta').on('change', consultar);
-        // Filtro por unidade: só as contas dela no seletor de conta
-        $('#eb-unidade').on('change', function () {
-            var unidade = $(this).val();
+
+        // Filtro por unidade (usuário com mais de uma): digita o nome ou escolhe na lista. Sem unidade escolhida, a conta
+        // fica bloqueada e nada é carregado; escolhida, o seletor de conta traz só as contas dela.
+        var unidades = <?php echo json_encode(array_map(function ($id, $nome) { return array('id' => (int) $id, 'nome' => $nome); }, array_keys($unidades), array_values($unidades))) ?>;
+        var comFiltro = $('#eb-unidade-combo').length > 0;
+        var unidadeEscolhida = null;
+        function semDados(texto) {
+            $('#eb-info').text('');
+            $('#eb-saldo, #eb-entradas, #eb-saidas, #eb-resultado').text('–').attr('class', '');
+            $('#eb-saldo-em').text('');
+            $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio', texto).attr('colspan', 5)));
+            alerta();
+        }
+        function semAcento(t) {
+            return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        }
+        function escolherUnidade(u, manterTexto) {
+            unidadeEscolhida = u;
+            if (!manterTexto) { $('#eb-unidade-busca').val(u ? u.nome : ''); }
+            $('#eb-unidade-lista').hide();
             var $conta = $('#eb-conta').empty();
-            $.each(contas, function (i, c) {
-                if (!unidade || String(c.unidade_id) === unidade) {
-                    $conta.append(el('option', '', c.nome).attr('value', c.id));
-                }
-            });
-            if (!$conta.children().length) {
-                // Unidade sem conta no Open Finance
-                $('#eb-info').text('');
-                $('#eb-saldo, #eb-entradas, #eb-saidas, #eb-resultado').text('–');
-                $('#eb-saldo-em').text('');
-                $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio', 'Nenhuma conta desta unidade no Open Finance. A conta é configurada pela Xkey, dentro da quantidade contratada.').attr('colspan', 5)));
-                alerta();
+            if (!u) {
+                $conta.append(el('option', '', 'Selecione uma unidade').attr('value', '')).prop('disabled', true);
+                semDados('Selecione uma unidade para ver as contas e o extrato.');
                 return;
             }
+            $.each(contas, function (i, c) {
+                if (c.unidade_id === u.id) { $conta.append(el('option', '', c.nome).attr('value', c.id)); }
+            });
+            if (!$conta.children().length) {
+                $conta.append(el('option', '', 'Nenhuma conta nesta unidade').attr('value', '')).prop('disabled', true);
+                semDados('Nenhuma conta desta unidade no Open Finance. A conta é configurada pela Xkey, dentro da quantidade contratada.');
+                return;
+            }
+            $conta.prop('disabled', false);
             consultar();
-        });
+        }
+        function listarUnidades() {
+            var termo = semAcento($('#eb-unidade-busca').val());
+            var $lista = $('#eb-unidade-lista').empty();
+            $.each(unidades, function (i, u) {
+                if (!termo || semAcento(u.nome).indexOf(termo) !== -1) {
+                    $lista.append(el('li', unidadeEscolhida && unidadeEscolhida.id === u.id ? 'is-ativo' : '', u.nome).attr('data-id', u.id));
+                }
+            });
+            if (!$lista.children().length) { $lista.append(el('li', 'is-vazio', 'Nenhuma unidade com esse nome')); }
+            $lista.show();
+        }
+        if (comFiltro) {
+            $('#eb-unidade-busca')
+                .on('focus click', function () { $(this).select(); listarUnidades(); })
+                .on('input', function () {
+                    if (unidadeEscolhida) { escolherUnidade(null, true); }
+                    listarUnidades();
+                })
+                .on('keydown', function (e) {
+                    var $itens = $('#eb-unidade-lista li[data-id]');
+                    var $ativo = $itens.filter('.is-ativo');
+                    var i = $itens.index($ativo);
+                    if (e.which === 40 || e.which === 38) {
+                        e.preventDefault();
+                        i = e.which === 40 ? Math.min(i + 1, $itens.length - 1) : Math.max(i - 1, 0);
+                        $itens.removeClass('is-ativo').eq(i).addClass('is-ativo');
+                        var li = $itens.get(i);
+                        if (li) { li.scrollIntoView({block: 'nearest'}); }
+                    } else if (e.which === 13) {
+                        e.preventDefault();
+                        var $pega = $ativo.length ? $ativo : $itens.first();
+                        if ($pega.length) { $pega.trigger('mousedown'); }
+                    } else if (e.which === 27) {
+                        $('#eb-unidade-lista').hide();
+                    }
+                })
+                .on('blur', function () {
+                    setTimeout(function () {
+                        $('#eb-unidade-lista').hide();
+                        // Texto que não é de uma unidade: volta para a escolhida (ou vazio)
+                        $('#eb-unidade-busca').val(unidadeEscolhida ? unidadeEscolhida.nome : '');
+                    }, 150);
+                });
+            $('#eb-unidade-lista').on('mousedown', 'li[data-id]', function (e) {
+                e.preventDefault();
+                var id = Number($(this).attr('data-id'));
+                escolherUnidade($.grep(unidades, function (u) { return u.id === id; })[0] || null);
+            });
+        }
         $('#eb-consultar').on('click', consultar);
         $('#eb-csv').on('click', function (e) {
             e.preventDefault();
             if (!conta()) { return; }
             window.location = urlBase + 'csv?' + $.param(parametros());
         });
-        consultar();
+        if (comFiltro) {
+            escolherUnidade(null);
+        } else {
+            consultar();
+        }
     });
 </script>
 
