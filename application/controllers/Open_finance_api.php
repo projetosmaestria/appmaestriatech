@@ -33,6 +33,7 @@ class Open_finance_api extends CI_Controller {
     private $unidade = null;   // unidade dona do token (licença)
     private $documento = '';   // CNPJ/CPF do titular da conta (X-Cnpj)
     private $grupo = '';       // grupo da licença (raiz do CNPJ da unidade do token)
+    private $comeco;
 
     public function __construct()
     {
@@ -40,6 +41,9 @@ class Open_finance_api extends CI_Controller {
         $this->load->database();
         $this->load->model('open_finance_contas_model', 'of_contas');
         $this->load->library('open_finance_xkey');
+        $this->load->library('open_finance_log');
+        $this->open_finance_log->contexto(array('origem' => 'API'));
+        $this->comeco = microtime(true);
     }
 
     /** POST api/open_finance/conta: cadastra (devolve o link) ou devolve o extrato da conta. */
@@ -203,6 +207,8 @@ class Open_finance_api extends CI_Controller {
         $this->unidade = $unidade;
         $this->documento = $cnpj;
         $this->grupo = $grupo;
+        // As chamadas à TecnoSpeed feitas nesta requisição ficam no log com a unidade e o titular
+        $this->open_finance_log->contexto(array('unidade_id' => (int) $unidade->id, 'documento' => $cnpj));
         return true;
     }
 
@@ -362,5 +368,47 @@ class Open_finance_api extends CI_Controller {
         }
         $this->output->set_content_type('application/json', 'utf-8')->set_status_header($status)
             ->set_output(json_encode($dados, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $this->registrar_log($dados, $status);
+    }
+
+    /**
+     * Log de cada resposta (Open Finance > aba Logs do Xkey Chamados): o que o sistema enviou (sem o token: só os 4 últimos
+     * caracteres) e o que voltou (o extrato entra só pela quantidade de lançamentos).
+     */
+    private function registrar_log($dados, $status)
+    {
+        $token = trim((string) ($this->input->get_request_header('X-Token', true) ?: ''));
+        if ($token === '' && stripos((string) $this->input->get_request_header('Authorization', true), 'Bearer ') === 0) {
+            $token = trim(substr((string) $this->input->get_request_header('Authorization', true), 7));
+        }
+        $enviado = array('x_cnpj' => (string) $this->input->get_request_header('X-Cnpj', true), 'x_token' => $token !== '' ? '...' . substr($token, -4) : '');
+        foreach (array('banco', 'agencia', 'agencia_digito', 'conta', 'conta_digito', 'apelido', 'titular_nome', 'inicio', 'fim', 'cnpj') as $c) {
+            if ($this->campo($c) !== '') {
+                $enviado[$c] = $this->campo($c);
+            }
+        }
+        $resposta = $dados;
+        if (isset($resposta['extrato']) && is_array($resposta['extrato'])) {
+            $resposta['extrato'] = count($resposta['extrato']) . ' lançamento(s)';
+        }
+        $conta_id = isset($dados['conta']['id']) ? (int) $dados['conta']['id'] : null;
+        $mensagem = isset($dados['mensagem']) ? (string) $dados['mensagem'] : '';
+        if ($mensagem === '' && isset($dados['situacao'])) {
+            $mensagem = 'Situação: ' . $dados['situacao'];
+        }
+        if ($mensagem === '' && isset($dados['contas'])) {
+            $mensagem = count($dados['contas']) . ' conta(s) do titular';
+        }
+        $this->open_finance_log->registrar(array(
+            'acao' => $this->input->method(true) . ' ' . $this->uri->uri_string(),
+            'sucesso' => $status < 400,
+            'http_status' => $status,
+            'unidade_id' => $this->unidade ? (int) $this->unidade->id : null,
+            'conta_id' => $conta_id,
+            'documento' => $this->documento !== '' ? $this->documento : $this->digitos($this->input->get_request_header('X-Cnpj', true)),
+            'mensagem' => $mensagem,
+            'detalhe' => array('enviado' => $enviado, 'resposta' => $resposta, 'user_agent' => (string) $this->input->user_agent()),
+            'duracao_ms' => (int) round((microtime(true) - $this->comeco) * 1000),
+        ));
     }
 }

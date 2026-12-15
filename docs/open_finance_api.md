@@ -147,3 +147,20 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 Atenção: o cadastro (passo 4) é real, na TecnoSpeed, e ocupa uma vaga da licença. Para testar sem cliente, use uma
 unidade de teste com o produto habilitado e uma conta da própria Xkey; ao terminar, inative a conta no card (Ver Token API) para
 liberar a vaga.
+
+## Log (o que aconteceu em cada chamada)
+
+Menu **Open Finance** > aba **Logs** (só a Xkey; permissão "Open finance > Logs", o grupo admin já enxerga). Tabela
+`open_finance_logs` (`sql/2026-12-15_open_finance_logs.sql`), gravada por `libraries/Open_finance_log.php`:
+
+- **API**: toda resposta de `api/open_finance/*`, com o que o sistema enviou (headers `X-Cnpj` e o fim do `X-Token`, o
+  corpo) e o que voltou (o extrato só pela quantidade de lançamentos), o IP e o `User-Agent`.
+- **TecnoSpeed**: cada chamada ao provedor (cadastro do titular e da conta, protocolo, extrato, saldo) com o corpo
+  enviado e a resposta; as consultas de sucesso da rotina ficam de fora (repetem a cada 30 minutos).
+- **Rotina**: a situação de cada conta quando muda (ex.: esperando o consentimento, com o `statusOpenFinance` e o motivo
+  que a TecnoSpeed devolver; liberada; extrato lido; erro).
+
+Nunca grava o token nem as credenciais da TecnoSpeed. A rotina apaga os registros com mais de 120 dias.
+
+O que acontece na página do conector (o link que o titular abre, da TecnoSpeed com a Pluggy) não passa pelo Xkey
+Chamados: o log mostra o que a TecnoSpeed informar depois na conta (consulta da rotina a cada 30 minutos).

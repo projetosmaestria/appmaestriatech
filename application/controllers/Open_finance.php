@@ -1,0 +1,373 @@
+<?php
+defined('BASEPATH') OR exit('No direct script access allowed');
+
+/**
+ * Open Finance: conferência das habilitações de Open Finance do Xkey Chamados com os pagadores e contas ativas na TecnoSpeed
+ * (cada CNPJ com habilitação é consultado como pagador),
+ * apurações (fotografias gravadas) e histórico.
+ *
+ * - index: a tela; a comparação é carregada por consultar() (consulta na hora, só leitura).
+ * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela) e grava a fotografia.
+ * - historico, detalhe e comparar: só os dados gravados nas apurações (nada da TecnoSpeed nem das habilitações atuais).
+ * - logs: o log do Open Finance (API do token, chamadas à TecnoSpeed e rotina; libraries/Open_finance_log.php).
+ *
+ * Integração com a TecnoSpeed em libraries/Tecnospeed_open_finance.php; regras e gravação em models/Open_finance_model.php.
+ * Só a Xkey (empresa 1) consulta: os pagadores são os clientes do ERP, e o admin de outra empresa passaria pelo has_permissao.
+ */
+class Open_finance extends Admin_Controller {
+
+    const EMPRESA_XKEY = 1;
+    const POR_PAGINA_HISTORICO = 30;
+    const POR_PAGINA_LOGS = 50;
+    const TEMPO_LIMITE_SEG = 180;
+
+    public function __construct()
+    {
+        parent::__construct();
+        $this->load->model('open_finance_model');
+        $this->page_title->push('Open Finance');
+        $this->data['pagetitle'] = $this->page_title->show();
+        $this->breadcrumbs->unshift(1, 'Open Finance', 'open_finance');
+    }
+
+    public function index()
+    {
+        if (!$this->da_xkey() || !$this->ion_auth->has_permissao('open_finance', 'index')) {
+            $this->session->set_flashdata('message', show_alert_error('Você não tem permissão para consultar o Open Finance.'));
+            redirect('dashboard', 'refresh');
+        }
+        $this->data['breadcrumb'] = $this->breadcrumbs->show();
+        $this->data['message'] = $this->session->flashdata('message');
+        $this->data['pode_apurar'] = $this->ion_auth->has_permissao('open_finance', 'apurar');
+        $this->data['pode_historico'] = $this->ion_auth->has_permissao('open_finance', 'historico');
+        $this->data['pode_logs'] = $this->ion_auth->has_permissao('open_finance', 'logs');
+        $this->data['situacoes'] = $this->open_finance_model->situacoes();
+        $this->data['rotulos_situacoes'] = $this->open_finance_model->rotulos_situacoes();
+        $this->template->admin_render('admin/open_finance/index', $this->data);
+    }
+
+    // Comparação atual (TecnoSpeed na hora x habilitações atuais). Só leitura.
+    public function consultar()
+    {
+        if (!$this->exigir_acesso('index')) {
+            return;
+        }
+        // Várias chamadas HTTP: libera a sessão para não travar as outras abas do usuário.
+        session_write_close();
+        @set_time_limit(self::TEMPO_LIMITE_SEG);
+        try {
+            $linhas = $this->comparacao_atual();
+        } catch (RuntimeException $e) {
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 502);
+            return;
+        }
+        $this->responder_json(array(
+            'erro' => false,
+            'consultado_em' => date('d/m/Y H:i:s'),
+            'resumo' => $this->open_finance_model->resumo($linhas),
+            'linhas' => $linhas,
+        ));
+    }
+
+    // Botão APURADOR: nova consulta completa e gravação da fotografia (open_finance_apuracoes e itens).
+    public function apurar()
+    {
+        if (!$this->exigir_acesso('apurar')) {
+            return;
+        }
+        if ($this->input->method() !== 'post') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão APURADOR da tela.'), 405);
+            return;
+        }
+
+        $usuario = $this->ion_auth->user()->row();
+        $nome = $usuario ? trim($usuario->first_name . ' ' . $usuario->last_name) : '';
+        $user_id = (int) $this->session->userdata('user_id');
+        session_write_close();
+        @set_time_limit(self::TEMPO_LIMITE_SEG);
+
+        if (!$this->open_finance_model->travar()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Já existe uma apuração em andamento. Aguarde ela terminar.'), 409);
+            return;
+        }
+        $this->open_finance_model->encerrar_interrompidas();
+        $andamento = $this->open_finance_model->em_andamento();
+        if ($andamento) {
+            $this->open_finance_model->destravar();
+            $this->responder_json(array('erro' => true, 'msg' => 'Já existe uma apuração em andamento (nº ' . (int) $andamento->id . '). Aguarde ela terminar.'), 409);
+            return;
+        }
+
+        $id = $this->open_finance_model->iniciar($user_id, $nome);
+        if ($id <= 0) {
+            $this->open_finance_model->destravar();
+            $this->responder_json(array('erro' => true, 'msg' => 'Não foi possível registrar a apuração.'), 500);
+            return;
+        }
+
+        try {
+            $linhas = $this->comparacao_atual();
+            $falhas = array();
+            foreach ($linhas as $l) {
+                if ($l['situacao'] === 'erro') {
+                    $falhas[] = $this->formatar_documento($l['documento']) . ' (' . $l['unidade'] . '): ' . $l['erro'];
+                }
+            }
+            if ($falhas) {
+                // Apuração parcial não é gravada como concluída.
+                throw new RuntimeException('Não foi possível consultar ' . count($falhas) . ' CNPJ(s) na TecnoSpeed: ' . implode('; ', $falhas));
+            }
+            $resumo = $this->open_finance_model->resumo($linhas);
+            if (!$this->open_finance_model->concluir($id, $linhas, $resumo)) {
+                throw new RuntimeException('Não foi possível gravar os itens da apuração no banco de dados. Nada foi gravado; tente de novo.');
+            }
+        } catch (Exception $e) {
+            $this->open_finance_model->falhar($id, $e->getMessage());
+            $this->open_finance_model->destravar();
+            log_message('error', 'Open Finance: apuração ' . $id . ' com erro: ' . $e->getMessage());
+            $this->responder_json(array('erro' => true, 'id' => $id, 'msg' => 'A apuração nº ' . $id . ' foi registrada com erro. ' . $e->getMessage()), 502);
+            return;
+        }
+        $this->open_finance_model->destravar();
+        // Devolve também as linhas apuradas: a tela passa a mostrar exatamente o que foi gravado.
+        $this->responder_json(array('erro' => false, 'id' => $id, 'resumo' => $resumo, 'linhas' => $linhas,
+            'consultado_em' => date('d/m/Y H:i:s'),
+            'msg' => 'Apuração nº ' . $id . ' concluída: ' . count($linhas) . ' unidades/pagadores gravados.'));
+    }
+
+    public function historico()
+    {
+        if (!$this->exigir_acesso('historico')) {
+            return;
+        }
+        $inicio = max(0, (int) $this->input->get('inicio'));
+        $apuracoes = array();
+        foreach ($this->open_finance_model->historico($inicio, self::POR_PAGINA_HISTORICO) as $a) {
+            $apuracoes[] = $this->apuracao_json($a);
+        }
+        $total = $this->open_finance_model->historico_total();
+        $this->responder_json(array(
+            'erro' => false,
+            'apuracoes' => $apuracoes,
+            'total' => $total,
+            'proximo' => $inicio + count($apuracoes) < $total ? $inicio + count($apuracoes) : null,
+        ));
+    }
+
+    public function detalhe($id = null)
+    {
+        if (!$this->exigir_acesso('historico')) {
+            return;
+        }
+        $apuracao = $this->open_finance_model->get_apuracao((int) $id);
+        if (!$apuracao) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Apuração não encontrada.'), 404);
+            return;
+        }
+        $this->responder_json(array(
+            'erro' => false,
+            'apuracao' => $this->apuracao_json($apuracao),
+            'itens' => $apuracao->status === 'C' ? $this->open_finance_model->itens($apuracao->id) : array(),
+        ));
+    }
+
+    public function comparar()
+    {
+        if (!$this->exigir_acesso('historico')) {
+            return;
+        }
+        $ids = array((int) $this->input->get('base'), (int) $this->input->get('atual'));
+        if ($ids[0] <= 0 || $ids[1] <= 0 || $ids[0] === $ids[1]) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Escolha duas apurações diferentes.'), 400);
+            return;
+        }
+        $apuracoes = array();
+        foreach ($ids as $id) {
+            $a = $this->open_finance_model->get_apuracao($id);
+            if (!$a) {
+                $this->responder_json(array('erro' => true, 'msg' => 'Apuração nº ' . $id . ' não encontrada.'), 404);
+                return;
+            }
+            if ($a->status !== 'C') {
+                $this->responder_json(array('erro' => true, 'msg' => 'A apuração nº ' . $id . ' não foi concluída; só apurações concluídas podem ser comparadas.'), 400);
+                return;
+            }
+            $apuracoes[] = $a;
+        }
+        // A base é sempre a mais antiga.
+        if ((int) $apuracoes[0]->id > (int) $apuracoes[1]->id) {
+            $apuracoes = array($apuracoes[1], $apuracoes[0]);
+        }
+        $linhas = $this->open_finance_model->comparar(
+            $this->open_finance_model->itens($apuracoes[0]->id),
+            $this->open_finance_model->itens($apuracoes[1]->id)
+        );
+        $this->responder_json(array(
+            'erro' => false,
+            'base' => $this->apuracao_json($apuracoes[0]),
+            'atual' => $this->apuracao_json($apuracoes[1]),
+            'linhas' => $linhas,
+        ));
+    }
+
+    /**
+     * Log do Open Finance. Sem id: a lista (filtros data_de, data_ate em DD/MM/AAAA ou AAAA-MM-DD, origem, so_erros,
+     * busca, conta_id; paginação por inicio). Com id: uma linha com o detalhe (o que foi enviado e o que voltou).
+     */
+    public function logs($id = null)
+    {
+        if (!$this->exigir_acesso('logs')) {
+            return;
+        }
+        $this->load->library('open_finance_log');
+        if (!$this->open_finance_log->tabela()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance ainda não foi criado neste servidor: aplique o script sql/2026-12-15_open_finance_logs.sql.'), 422);
+            return;
+        }
+        if ($id !== null) {
+            $l = $this->open_finance_log->detalhe((int) $id);
+            if (!$l) {
+                $this->responder_json(array('erro' => true, 'msg' => 'Registro do log não encontrado.'), 404);
+                return;
+            }
+            $detalhe = json_decode((string) $l->detalhe, true);
+            $this->responder_json(array('erro' => false, 'log' => $this->log_json($l) + array(
+                'detalhe' => $detalhe !== null ? json_encode($detalhe, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : (string) $l->detalhe,
+            )));
+            return;
+        }
+        $origens = array('API', 'TECNOSPEED', 'ROTINA', 'TELA');
+        $filtros = array(
+            'data_de' => $this->data_filtro($this->input->get('data_de')),
+            'data_ate' => $this->data_filtro($this->input->get('data_ate')),
+            'origem' => in_array($this->input->get('origem'), $origens, true) ? $this->input->get('origem') : '',
+            'so_erros' => $this->input->get('so_erros') === '1',
+            'busca' => mb_substr(trim((string) $this->input->get('busca')), 0, 100, 'UTF-8'),
+            'conta_id' => (int) $this->input->get('conta_id'),
+        );
+        $inicio = max(0, (int) $this->input->get('inicio'));
+        $linhas = array();
+        foreach ($this->open_finance_log->listar($filtros, $inicio, self::POR_PAGINA_LOGS) as $l) {
+            $linhas[] = $this->log_json($l);
+        }
+        $total = $this->open_finance_log->total($filtros);
+        $this->responder_json(array(
+            'erro' => false,
+            'logs' => $linhas,
+            'total' => $total,
+            'proximo' => $inicio + count($linhas) < $total ? $inicio + count($linhas) : null,
+        ));
+    }
+
+    /* ------------------------------------------------------------------ */
+
+    private function log_json($l)
+    {
+        $conta = '';
+        if (!empty($l->banco)) {
+            $conta = trim(($l->apelido ? $l->apelido . ' · ' : '') . 'Banco ' . $l->banco . ' · Ag. ' . $l->agencia . ' · Conta ' . $l->conta);
+        }
+        return array(
+            'id' => (int) $l->id,
+            'data' => $this->data_hora($l->criado_em),
+            'origem' => (string) $l->origem,
+            'acao' => (string) $l->acao,
+            'sucesso' => $l->sucesso === 'S',
+            'http_status' => $l->http_status !== null ? (int) $l->http_status : null,
+            'unidade' => (string) $l->unidade_nome,
+            'unidade_id' => $l->unidade_id !== null ? (int) $l->unidade_id : null,
+            'conta_id' => $l->conta_id !== null ? (int) $l->conta_id : null,
+            'conta' => $conta,
+            'documento' => $this->formatar_documento($l->documento),
+            'mensagem' => (string) $l->mensagem,
+            'usuario' => (string) $l->usuario,
+            'ip' => (string) $l->ip,
+            'duracao_ms' => $l->duracao_ms !== null ? (int) $l->duracao_ms : null,
+        );
+    }
+
+    private function data_filtro($valor)
+    {
+        $valor = trim((string) $valor);
+        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $valor, $m)) {
+            $valor = $m[3] . '-' . $m[2] . '-' . $m[1];
+        }
+        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $valor) && strtotime($valor) ? $valor : '';
+    }
+
+    // Consulta a TecnoSpeed e as habilitações agora. Lança RuntimeException quando a TecnoSpeed falha.
+    private function comparacao_atual()
+    {
+        $this->load->library('tecnospeed_open_finance');
+        $habilitacoes = $this->open_finance_model->habilitacoes_por_documento();
+        $pagadores = $this->tecnospeed_open_finance->consultar($this->open_finance_model->documentos_habilitados($habilitacoes));
+        return $this->open_finance_model->montar_comparacao($habilitacoes, $pagadores);
+    }
+
+    private function apuracao_json($a)
+    {
+        return array(
+            'id' => (int) $a->id,
+            'status' => $a->status,
+            'iniciada_em' => $this->data_hora($a->iniciada_em),
+            'concluida_em' => $this->data_hora($a->concluida_em),
+            'usuario' => (string) $a->usuario,
+            'pagadores_ativos' => (int) $a->pagadores_ativos,
+            'unidades' => (int) $a->unidades,
+            'contas_ativas' => (int) $a->contas_ativas,
+            'habilitacoes_total' => (int) $a->habilitacoes_total,
+            'habilitacoes_ativas' => (int) $a->habilitacoes_ativas,
+            'divergencias' => (int) $a->divergencias,
+            'sem_unidade' => (int) $a->sem_unidade,
+            'mensagem' => (string) $a->mensagem,
+        );
+    }
+
+    private function da_xkey()
+    {
+        return (int) $this->session->userdata('empresa_id') === self::EMPRESA_XKEY;
+    }
+
+    private function exigir_acesso($permissao)
+    {
+        if ($this->da_xkey() && $this->ion_auth->has_permissao('open_finance', $permissao)) {
+            return true;
+        }
+        $mensagens = array(
+            'index' => 'Você não tem permissão para consultar o Open Finance.',
+            'apurar' => 'Você não tem permissão para executar o apurador do Open Finance.',
+            'historico' => 'Você não tem permissão para consultar o histórico de apurações do Open Finance.',
+            'logs' => 'Você não tem permissão para consultar o log do Open Finance.',
+        );
+        $this->responder_json(array('erro' => true, 'msg' => $mensagens[$permissao]), 403);
+        return false;
+    }
+
+    private function responder_json($dados, $status = 200)
+    {
+        // Um texto com codificação inválida não pode zerar a resposta inteira.
+        $json = json_encode($dados, defined('JSON_PARTIAL_OUTPUT_ON_ERROR') ? JSON_PARTIAL_OUTPUT_ON_ERROR : 0);
+        $this->output->set_content_type('application/json')->set_status_header($status)->set_output($json);
+    }
+
+    private function data_hora($valor)
+    {
+        if (!$valor) {
+            return '';
+        }
+        $t = strtotime($valor);
+        return $t ? date('d/m/Y H:i:s', $t) : '';
+    }
+
+    private function formatar_documento($documento)
+    {
+        $d = preg_replace('/\D/', '', (string) $documento);
+        if (strlen($d) === 14) {
+            return substr($d, 0, 2) . '.' . substr($d, 2, 3) . '.' . substr($d, 5, 3) . '/' . substr($d, 8, 4) . '-' . substr($d, 12, 2);
+        }
+        if (strlen($d) === 11) {
+            return substr($d, 0, 3) . '.' . substr($d, 3, 3) . '.' . substr($d, 6, 3) . '-' . substr($d, 9, 2);
+        }
+        return $d;
+    }
+}

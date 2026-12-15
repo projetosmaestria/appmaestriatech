@@ -34,6 +34,12 @@ class Open_finance_xkey {
         $this->CI =& get_instance();
         $this->CI->load->model('open_finance_contas_model', 'of_contas');
         $this->CI->load->library('tecnospeed_open_finance');
+        $this->CI->load->library('open_finance_log');
+    }
+
+    private function log()
+    {
+        return $this->CI->open_finance_log;
     }
 
     private function ts()
@@ -97,6 +103,7 @@ class Open_finance_xkey {
         }
         $doc_unidade = Open_finance_contas_model::documento_da_unidade($unidade);
         $pagador = Open_finance_contas_model::digitos($d['cnpj_pagador']) ?: $doc_unidade;
+        $this->log()->contexto(array('unidade_id' => (int) $unidade->id, 'documento' => $pagador));
         // A licença (vagas) é sempre a do grupo da unidade, qualquer que seja o titular da conta
         $grupo = Open_finance_contas_model::grupo($doc_unidade);
         $outra_raiz = Open_finance_contas_model::grupo($pagador) !== $grupo;
@@ -187,7 +194,7 @@ class Open_finance_xkey {
             if ($this->CI->of_contas->por_hash_existe($hash)) {
                 throw new RuntimeException('Esta conta já está no Open Finance da TecnoSpeed com outro cadastro aqui. Confira a lista de contas.', 409);
             }
-            return $this->CI->of_contas->incluir(array(
+            $nova = $this->CI->of_contas->incluir(array(
                 'unidade_id' => (int) $unidade->id, 'grupo' => $grupo, 'cnpj_pagador' => $pagador,
                 'apelido' => trim((string) $d['apelido']) !== '' ? mb_substr(trim((string) $d['apelido']), 0, 100, 'UTF-8') : null,
                 'banco' => $banco, 'agencia' => $agencia_tela, 'conta' => $conta_tela, 'account_hash' => $hash,
@@ -195,6 +202,15 @@ class Open_finance_xkey {
                 'link_conector' => !empty($acc['openfinanceLink']) ? (string) $acc['openfinanceLink'] : null,
                 'situacao' => 'A', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'criada_por' => (int) $user_id ?: null,
             ));
+            $sem_link = !empty($acc['openfinanceLinkUnavailableReason']) ? (string) $acc['openfinanceLinkUnavailableReason'] : '';
+            $this->log()->registrar(array(
+                'acao' => 'Conta cadastrada',
+                'conta_id' => $nova ? (int) $nova->id : null,
+                'mensagem' => 'Conta ' . $banco . ' ' . $agencia_tela . ' ' . $conta_tela . ' cadastrada na TecnoSpeed: '
+                    . (!empty($acc['openfinanceLink']) ? 'link do conector gerado; falta o titular dar o consentimento no banco.' : 'a TecnoSpeed não devolveu o link do conector' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.'),
+                'detalhe' => array('conta_tecnospeed' => $acc),
+            ));
+            return $nova;
         } finally {
             $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
         }
@@ -212,6 +228,8 @@ class Open_finance_xkey {
                 throw new RuntimeException('Sem vaga para reativar: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso.');
             }
             $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'pausa_ate' => null, 'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => (int) $user_id ?: null));
+            $this->log()->registrar(array('acao' => 'Conta reativada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
+                'documento' => $conta->cnpj_pagador, 'mensagem' => 'Conta reativada (ocupa vaga de novo).'));
         } finally {
             $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
         }
@@ -230,11 +248,23 @@ class Open_finance_xkey {
         }
         $log = array();
         try {
+            $this->log()->contexto(array('origem' => 'ROTINA'));
             foreach ($this->CI->of_contas->para_rotina() as $conta) {
+                $this->log()->contexto(array('unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id, 'documento' => $conta->cnpj_pagador));
                 $r = $this->atender($conta, $agora);
                 if ($r !== null) {
                     $log[] = 'Conta ' . $conta->id . ' (' . $conta->banco . ' ' . $conta->agencia . ' ' . $conta->conta . '): ' . $r;
+                    // No log do Open Finance só quando muda (a conta esperando o consentimento passa aqui a cada 30 minutos)
+                    $erro = strpos($r, 'erro:') === 0;
+                    if ($erro || $this->log()->ultima_mensagem($conta->id, 'ROTINA') !== mb_substr($r, 0, 500, 'UTF-8')) {
+                        $this->log()->registrar(array('acao' => 'Rotina: situação da conta', 'sucesso' => !$erro, 'mensagem' => $r));
+                    }
                 }
+            }
+            $this->log()->contexto(array('unidade_id' => null, 'conta_id' => null, 'documento' => null));
+            $apagados = $this->log()->limpar_antigos();
+            if ($apagados) {
+                $log[] = 'Log do Open Finance: ' . $apagados . ' registro(s) com mais de ' . Open_finance_log::DIAS_GUARDADOS . ' dias apagado(s).';
             }
         } finally {
             $this->CI->of_contas->destravar(self::TRAVA_ROTINA);
@@ -280,12 +310,25 @@ class Open_finance_xkey {
             if ((string) $id === '') {
                 $this->marcar($conta, array('sinc_situacao' => 'P', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO',
                     'sinc_mensagem' => 'Aguardando o titular dar o consentimento no banco pelo link do conector.', 'ultima_sinc' => date('Y-m-d H:i:s', $agora)));
-                return 'aguardando o consentimento';
+                $situacao = $this->situacao_na_tecnospeed($acc);
+                return 'aguardando o consentimento' . ($situacao !== '' ? ' (TecnoSpeed: ' . $situacao . ')' : '');
             }
             $this->CI->of_contas->alterar($conta->id, array('openfinance_id' => (string) $id));
             $conta->openfinance_id = (string) $id;
         }
         return $this->sincronizar($conta, $agora);
+    }
+
+    /** Campos de situação/motivo que a TecnoSpeed devolve na conta (statusOpenFinance, openfinanceLinkUnavailableReason...). */
+    private function situacao_na_tecnospeed($acc)
+    {
+        $partes = array();
+        foreach ((array) $acc as $k => $v) {
+            if (is_scalar($v) && (string) $v !== '' && preg_match('/status|reason|motivo|erro|error/i', $k) && !preg_match('/^statement/i', $k)) {
+                $partes[] = $k . ': ' . (is_bool($v) ? ($v ? 'true' : 'false') : $v);
+            }
+        }
+        return implode('; ', $partes);
     }
 
     /** Protocolo + transações + saldo. */

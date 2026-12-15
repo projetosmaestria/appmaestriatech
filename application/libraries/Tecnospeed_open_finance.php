@@ -180,6 +180,7 @@ class Tecnospeed_open_finance {
         if (!$this->configurado()) {
             return array('status' => 0, 'json' => null, 'texto' => '', 'motivo' => '', 'erro' => 'A integração com a TecnoSpeed não está configurada neste servidor (application/config/tecnospeed.php).');
         }
+        $comeco = microtime(true);
         for ($tentativa = 1; ; $tentativa++) {
             $ch = curl_init($this->url . $rota);
             $opcoes = array(
@@ -198,12 +199,16 @@ class Tecnospeed_open_finance {
             $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
             if ($erro_curl !== 0) {
-                return array('status' => 0, 'json' => null, 'texto' => '', 'motivo' => '',
+                $r = array('status' => 0, 'json' => null, 'texto' => '', 'motivo' => '',
                     'erro' => $erro_curl === CURLE_OPERATION_TIMEOUTED ? 'A TecnoSpeed não respondeu a tempo.' : 'Sem conexão com a TecnoSpeed (' . curl_strerror($erro_curl) . ').');
+                $this->registrar_log($metodo, $rota, $pagador, $corpo, $r, $comeco);
+                return $r;
             }
             $json = json_decode($texto, true);
             if ($status >= 200 && $status < 300) {
-                return array('status' => $status, 'json' => $json, 'texto' => $texto, 'erro' => '', 'motivo' => '');
+                $r = array('status' => $status, 'json' => $json, 'texto' => $texto, 'erro' => '', 'motivo' => '');
+                $this->registrar_log($metodo, $rota, $pagador, $corpo, $r, $comeco);
+                return $r;
             }
             $motivo = $this->motivo_da_recusa($json, $texto);
             if (self::limite_por_minuto($motivo) && $tentativa < 3) {
@@ -213,8 +218,37 @@ class Tecnospeed_open_finance {
             // Sem as credenciais (que vão só nos cabeçalhos); o hash da conta é encurtado.
             log_message('error', 'TecnoSpeed Open Finance: HTTP ' . $status . ' em ' . $metodo . ' '
                 . preg_replace('/accountHash=([^&]{6})[^&]*/', 'accountHash=$1...', $rota) . ' (pagador ' . $pagador . '): ' . substr($texto, 0, 500));
-            return array('status' => $status, 'json' => $json, 'texto' => $texto, 'motivo' => $motivo, 'erro' => $motivo . ' (HTTP ' . $status . ').');
+            $r = array('status' => $status, 'json' => $json, 'texto' => $texto, 'motivo' => $motivo, 'erro' => $motivo . ' (HTTP ' . $status . ').');
+            $this->registrar_log($metodo, $rota, $pagador, $corpo, $r, $comeco);
+            return $r;
         }
+    }
+
+    /**
+     * Log da chamada (Open_finance_log). Fica de fora só a consulta (GET) que deu certo na rotina automática, que se
+     * repete a cada 30 minutos: a rotina grava a situação da conta quando ela muda. As credenciais vão só nos
+     * cabeçalhos e não entram; o corpo enviado e a resposta (cortada) entram.
+     */
+    private function registrar_log($metodo, $rota, $pagador, $corpo, $r, $comeco)
+    {
+        $CI =& get_instance();
+        $CI->load->library('open_finance_log');
+        $log = $CI->open_finance_log;
+        $sucesso = $r['erro'] === '';
+        if ($sucesso && $metodo === 'GET' && $log->origem() === 'ROTINA') {
+            return;
+        }
+        $resposta = $r['json'] !== null ? $r['json'] : mb_strcut((string) $r['texto'], 0, 4000, 'UTF-8');
+        $log->registrar(array(
+            'origem' => 'TECNOSPEED',
+            'acao' => $metodo . ' ' . preg_replace('#(/account/|accountHash=)([^/&?]{6})[^/&?]*#', '$1$2...', strtok($rota, '?')),
+            'sucesso' => $sucesso,
+            'http_status' => $r['status'],
+            'documento' => $pagador !== '' ? $pagador : null,
+            'mensagem' => $sucesso ? 'OK' : $r['erro'],
+            'detalhe' => array('quem_chamou' => $log->origem(), 'rota' => $rota, 'enviado' => $corpo, 'resposta' => $resposta),
+            'duracao_ms' => (int) round((microtime(true) - $comeco) * 1000),
+        ));
     }
 
     // Limites da TecnoSpeed (internalCode 4005): 3 chamadas por minuto e um protocolo de extrato a cada 6 horas por conta
