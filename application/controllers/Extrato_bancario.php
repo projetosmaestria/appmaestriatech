@@ -14,6 +14,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 class Extrato_bancario extends Admin_Controller {
 
     const MAX_DIAS = 366;
+    const POR_PAGINA_LOGS = 50;
 
     public function __construct()
     {
@@ -51,6 +52,7 @@ class Extrato_bancario extends Admin_Controller {
         $this->data['breadcrumb'] = $this->breadcrumbs->show();
         $this->data['message'] = $this->session->flashdata('message');
         $this->data['contas'] = $contas;
+        $this->data['pode_logs'] = $this->ve_todas();
         $this->template->admin_render('admin/extrato_bancario/index', $this->data);
     }
 
@@ -109,7 +111,87 @@ class Extrato_bancario extends Admin_Controller {
         fclose($saida);
     }
 
+    /**
+     * Log do endpoint do Open Finance (API do token, chamadas à TecnoSpeed e rotina; libraries/Open_finance_log.php).
+     * Só admin e a equipe da Xkey. Sem id: a lista (filtros data_de, data_ate em AAAA-MM-DD, origem, so_erros, busca,
+     * conta_id; paginação por inicio). Com id: um registro com o que foi enviado e o que voltou.
+     */
+    public function logs($id = null)
+    {
+        if (!$this->pode() || !$this->ve_todas()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance é só para a equipe da Xkey.'), 403);
+            return;
+        }
+        $this->load->library('open_finance_log');
+        if (!$this->open_finance_log->tabela()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance ainda não foi criado neste servidor: aplique o script sql/2026-12-15_open_finance_logs.sql.'), 422);
+            return;
+        }
+        if ($id !== null) {
+            $l = $this->open_finance_log->detalhe((int) $id);
+            if (!$l) {
+                $this->responder_json(array('erro' => true, 'msg' => 'Registro do log não encontrado.'), 404);
+                return;
+            }
+            $detalhe = json_decode((string) $l->detalhe, true);
+            $this->responder_json(array('erro' => false, 'log' => $this->log_json($l) + array(
+                'detalhe' => $detalhe !== null ? json_encode($detalhe, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : (string) $l->detalhe,
+            )));
+            return;
+        }
+        $data = function ($v) {
+            $v = trim((string) $v);
+            return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && strtotime($v) ? $v : '';
+        };
+        $filtros = array(
+            'data_de' => $data($this->input->get('data_de')),
+            'data_ate' => $data($this->input->get('data_ate')),
+            'origem' => in_array($this->input->get('origem'), array('API', 'TECNOSPEED', 'ROTINA', 'TELA'), true) ? $this->input->get('origem') : '',
+            'so_erros' => $this->input->get('so_erros') === '1',
+            'busca' => mb_substr(trim((string) $this->input->get('busca')), 0, 100, 'UTF-8'),
+            'conta_id' => (int) $this->input->get('conta_id'),
+        );
+        $inicio = max(0, (int) $this->input->get('inicio'));
+        $linhas = array();
+        foreach ($this->open_finance_log->listar($filtros, $inicio, self::POR_PAGINA_LOGS) as $l) {
+            $linhas[] = $this->log_json($l);
+        }
+        $total = $this->open_finance_log->total($filtros);
+        $this->responder_json(array('erro' => false, 'logs' => $linhas, 'total' => $total,
+            'proximo' => $inicio + count($linhas) < $total ? $inicio + count($linhas) : null));
+    }
+
     /* ------------------------------------------------------------------ */
+
+    private function ve_todas()
+    {
+        return $this->of_contas->ve_todas((int) $this->session->userdata('user_id'), $this->ion_auth->is_admin());
+    }
+
+    private function log_json($l)
+    {
+        $conta = '';
+        if (!empty($l->banco)) {
+            $conta = trim(($l->apelido ? $l->apelido . ' · ' : '') . 'Banco ' . $l->banco . ' · Ag. ' . $l->agencia . ' · Conta ' . $l->conta);
+        }
+        $t = strtotime($l->criado_em);
+        return array(
+            'id' => (int) $l->id,
+            'data' => $t ? date('d/m/Y H:i:s', $t) : '',
+            'origem' => (string) $l->origem,
+            'acao' => (string) $l->acao,
+            'sucesso' => $l->sucesso === 'S',
+            'http_status' => $l->http_status !== null ? (int) $l->http_status : null,
+            'unidade' => (string) $l->unidade_nome,
+            'conta_id' => $l->conta_id !== null ? (int) $l->conta_id : null,
+            'conta' => $conta,
+            'documento' => $this->formatar_documento($l->documento),
+            'mensagem' => (string) $l->mensagem,
+            'usuario' => (string) $l->usuario,
+            'ip' => (string) $l->ip,
+            'duracao_ms' => $l->duracao_ms !== null ? (int) $l->duracao_ms : null,
+        );
+    }
 
     // Conta liberada para o usuário e o período (GET conta, inicio, fim em AAAA-MM-DD). null = já respondeu o erro.
     private function ler()

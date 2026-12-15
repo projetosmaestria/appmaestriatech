@@ -155,7 +155,8 @@ liberar a vaga.
 
 ## Log (o que aconteceu em cada chamada)
 
-Menu **Open Finance** > aba **Logs** (só a Xkey; permissão "Open finance > Logs", o grupo admin já enxerga). Tabela
+Tela do extrato do endpoint (`extrato_bancario`, menu Open Finance do cliente) > aba **Logs**, só para admin e os grupos
+da equipe da Xkey (suporte, desenvolvedor, financeiro, supervisor); o cliente vê só o extrato. Tabela
 `open_finance_logs` (`sql/2026-12-15_open_finance_logs.sql`), gravada por `libraries/Open_finance_log.php`:
 
 - **API**: toda resposta de `api/open_finance/*`, com o que o sistema enviou (headers `X-Cnpj` e o fim do `X-Token`, o

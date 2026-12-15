@@ -2,7 +2,7 @@
 -- (api/open_finance/*, usada por outros sistemas com X-Cnpj + X-Token), em cada chamada à TecnoSpeed (cadastro do
 -- titular e da conta, consentimento, protocolo, extrato e saldo; as consultas de sucesso da rotina não entram para não
 -- encher a tabela) e nas mudanças de situação das contas pela rotina automática.
--- Consulta: menu Open Finance > aba "Logs" (permissão "Open finance > Logs"; o grupo admin já enxerga).
+-- Consulta: Open Finance > Extrato bancário (extrato_bancario), aba "Logs", só para admin e a equipe da Xkey.
 -- Nunca grava o token (só os 4 últimos caracteres) nem as credenciais da TecnoSpeed. A rotina apaga os logs com mais
 -- de 120 dias. Não altera tabelas existentes.
 -- Ajuste o nome do banco se for diferente no servidor.

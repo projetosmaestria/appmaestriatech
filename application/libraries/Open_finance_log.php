@@ -7,7 +7,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * Quem grava: a API do Open Finance (Open_finance_api, cada resposta), a TecnoSpeed (Tecnospeed_open_finance::requisitar)
  * e a rotina automática (Open_finance_xkey::rotina, quando a situação da conta muda ou dá erro). O contexto (origem,
  * unidade, conta, titular) é de quem começou a ação e vale para as chamadas à TecnoSpeed feitas dentro dela.
- * Consulta: Open_finance::logs (menu Open Finance > aba Logs).
+ * Consulta: Extrato_bancario::logs (tela do extrato do endpoint, aba Logs; só admin e a equipe da Xkey).
  *
  * Nunca grava token nem credenciais. Falha ao gravar o log não interrompe a operação (só vai para o log do PHP).
  */

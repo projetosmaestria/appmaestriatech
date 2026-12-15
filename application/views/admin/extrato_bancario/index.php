@@ -18,6 +18,14 @@ asort($unidades);
     <section class="content eb-page">
         <?php if (!empty($message)) { echo $message; } ?>
 
+        <?php if ($pode_logs) { ?>
+            <nav class="eb-abas">
+                <a href="#" class="is-ativa" data-aba="extrato"><i class="fa fa-bank"></i> Extrato</a>
+                <a href="#" data-aba="logs"><i class="fa fa-list-alt"></i> Logs</a>
+            </nav>
+        <?php } ?>
+
+        <div id="eb-aba-extrato">
         <?php if (!$contas) { ?>
             <div class="box">
                 <div class="box-body eb-vazio">
@@ -79,6 +87,68 @@ asort($unidades);
                 </div>
             </div>
         <?php } ?>
+        </div>
+
+        <?php if ($pode_logs) { ?>
+            <div id="eb-aba-logs" style="display:none">
+                <div class="box">
+                    <div class="box-header with-border eb-toolbar">
+                        <label class="eb-rotulo" for="eb-log-de">De</label>
+                        <input type="date" id="eb-log-de" class="form-control eb-data" value="<?php echo date('Y-m-d', strtotime('-7 days')) ?>">
+                        <label class="eb-rotulo" for="eb-log-ate">até</label>
+                        <input type="date" id="eb-log-ate" class="form-control eb-data" value="<?php echo date('Y-m-d') ?>">
+                        <select id="eb-log-origem" class="form-control eb-conta" style="min-width:200px" title="Origem">
+                            <option value="">Todas as origens</option>
+                            <option value="API">API (sistema do cliente pelo token)</option>
+                            <option value="TECNOSPEED">TecnoSpeed (chamadas ao provedor)</option>
+                            <option value="ROTINA">Rotina automática</option>
+                            <option value="TELA">Xkey Chamados (tela)</option>
+                        </select>
+                        <input type="search" id="eb-log-busca" class="form-control eb-conta" placeholder="CNPJ/CPF, conta, cliente ou mensagem">
+                        <label class="eb-rotulo" style="font-weight:normal"><input type="checkbox" id="eb-log-erros"> Só erros</label>
+                        <button type="button" class="btn btn-primary" id="eb-log-filtrar"><i class="fa fa-search"></i> Filtrar</button>
+                        <span class="eb-sub" id="eb-log-total" style="margin-left:auto"></span>
+                    </div>
+                    <div id="eb-log-alerta"></div>
+                    <div class="box-body table-responsive no-padding">
+                        <table class="table eb-tabela">
+                            <thead>
+                                <tr>
+                                    <th style="width:150px">Data/Hora</th>
+                                    <th style="width:110px">Origem</th>
+                                    <th style="width:210px">Ação</th>
+                                    <th>Cliente / titular</th>
+                                    <th>Conta</th>
+                                    <th style="width:90px">Resultado</th>
+                                    <th>Mensagem</th>
+                                    <th style="width:50px"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="eb-log-linhas"></tbody>
+                        </table>
+                    </div>
+                    <div class="box-footer text-center" id="eb-log-mais" style="display:none">
+                        <button type="button" class="btn btn-default btn-sm"><i class="fa fa-angle-double-down"></i> Carregar mais</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="eb-log-modal" class="modal fade" role="dialog" aria-labelledby="eb-log-modal-titulo">
+                <div class="modal-dialog modal-lg">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <button type="button" class="close" data-dismiss="modal" aria-label="Fechar"><span aria-hidden="true">&times;</span></button>
+                            <h4 class="modal-title" id="eb-log-modal-titulo"></h4>
+                            <div class="eb-sub" id="eb-log-modal-sub"></div>
+                        </div>
+                        <div class="modal-body" id="eb-log-modal-corpo"></div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-default" data-dismiss="modal"><i class="fa fa-times"></i> Fechar</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        <?php } ?>
     </section>
 </div>
 
@@ -98,6 +168,11 @@ asort($unidades);
     .eb-valor { text-align: right; white-space: nowrap; font-family: Consolas, monospace; }
     .eb-sub { font-size: 12px; color: #777; }
     .eb-vazio { padding: 40px !important; text-align: center; color: #777; }
+    .eb-abas { display: flex; gap: 4px; margin-bottom: 15px; border-bottom: 1px solid #d2d6de; }
+    .eb-abas a { padding: 8px 16px; color: #555; border-bottom: 3px solid transparent; margin-bottom: -1px; font-weight: 600; }
+    .eb-abas a:hover { color: #3c8dbc; }
+    .eb-abas a.is-ativa { color: #3c8dbc; border-bottom-color: #3c8dbc; }
+    .eb-log-detalhe { max-height: 420px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 </style>
 
 <script type="text/javascript">
@@ -196,3 +271,121 @@ asort($unidades);
         consultar();
     });
 </script>
+
+<?php if ($pode_logs) { ?>
+<script type="text/javascript">
+    // Aba Logs (só admin e equipe da Xkey): API do token, chamadas à TecnoSpeed e rotina. Texto só por .text().
+    // Espera o load: o jQuery é carregado no fim da página.
+    window.addEventListener('load', function () {
+        var urlLogs = '<?php echo site_url('extrato_bancario/logs') ?>';
+        var carregado = false;
+        var proximo = null;
+        var origens = {
+            API: {texto: 'API', classe: 'label-primary'},
+            TECNOSPEED: {texto: 'TecnoSpeed', classe: 'label-info'},
+            ROTINA: {texto: 'Rotina', classe: 'label-default'},
+            TELA: {texto: 'Xkey Chamados', classe: 'bg-purple'}
+        };
+        var $linhas = $('#eb-log-linhas');
+
+        function el(tag, classe, texto) {
+            var $e = $('<' + tag + '>');
+            if (classe) { $e.attr('class', classe); }
+            if (texto !== undefined && texto !== null) { $e.text(String(texto)); }
+            return $e;
+        }
+        function erroDe(xhr, padrao) {
+            var r = xhr && xhr.responseJSON;
+            return (r && r.msg) || padrao + ' (' + (xhr && xhr.status ? 'HTTP ' + xhr.status : 'sem resposta') + ').';
+        }
+
+        $('.eb-abas a').on('click', function (e) {
+            e.preventDefault();
+            var aba = $(this).attr('data-aba');
+            $('.eb-abas a').removeClass('is-ativa');
+            $(this).addClass('is-ativa');
+            $('#eb-aba-extrato').toggle(aba === 'extrato');
+            $('#eb-aba-logs').toggle(aba === 'logs');
+            if (aba === 'logs' && !carregado) { carregar(true); }
+        });
+
+        function filtros(inicio) {
+            return {
+                data_de: $('#eb-log-de').val(), data_ate: $('#eb-log-ate').val(), origem: $('#eb-log-origem').val(),
+                busca: $.trim($('#eb-log-busca').val()), so_erros: $('#eb-log-erros').is(':checked') ? '1' : '', inicio: inicio
+            };
+        }
+        function linha(l) {
+            var $tr = el('tr');
+            $tr.append(el('td', '', l.data));
+            var o = origens[l.origem] || {texto: l.origem, classe: 'label-default'};
+            $tr.append(el('td').append(el('span', 'label ' + o.classe, o.texto)));
+            $tr.append(el('td', '', l.acao));
+            var $cli = el('td').append(el('div', '', l.unidade || '–'));
+            if (l.documento) { $cli.append(el('small', 'text-muted', l.documento)); }
+            $tr.append($cli);
+            $tr.append(el('td', '', l.conta || (l.conta_id ? '#' + l.conta_id : '–')));
+            var $res = el('td').append(el('span', 'label ' + (l.sucesso ? 'label-success' : 'label-danger'), l.sucesso ? 'OK' : 'Erro'));
+            if (l.http_status) { $res.append(el('small', 'text-muted', ' ' + l.http_status)); }
+            $tr.append($res);
+            $tr.append(el('td', l.sucesso ? '' : 'text-red', l.mensagem));
+            $tr.append(el('td').append(el('button', 'btn btn-default btn-xs eb-ver-log').attr({type: 'button', 'data-id': l.id, title: 'Ver o que foi enviado e o que voltou'})
+                .append(el('i', 'fa fa-eye'))));
+            return $tr;
+        }
+        function carregar(doInicio) {
+            if (doInicio) {
+                $linhas.empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 8).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando o log...')));
+            }
+            $('#eb-log-alerta').empty();
+            $.ajax({url: urlLogs, data: filtros(doInicio ? 0 : proximo), dataType: 'json'})
+                .done(function (dados) {
+                    carregado = true;
+                    if (doInicio) { $linhas.empty(); }
+                    $.each(dados.logs, function (i, l) { $linhas.append(linha(l)); });
+                    if (doInicio && !dados.logs.length) {
+                        $linhas.append(el('tr').append(el('td', 'eb-vazio', 'Nenhum registro no período com esses filtros.').attr('colspan', 8)));
+                    }
+                    proximo = dados.proximo;
+                    $('#eb-log-mais').toggle(proximo !== null);
+                    $('#eb-log-total').text(dados.total + ' registro' + (dados.total === 1 ? '' : 's'));
+                })
+                .fail(function (xhr) {
+                    if (doInicio) { $linhas.empty(); }
+                    $('#eb-log-alerta').empty().append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível carregar o log')));
+                });
+        }
+
+        $('#eb-log-filtrar').on('click', function () { carregar(true); });
+        $('#eb-log-busca').on('keydown', function (e) { if (e.which === 13) { e.preventDefault(); carregar(true); } });
+        $('#eb-log-origem, #eb-log-erros').on('change', function () { carregar(true); });
+        $('#eb-log-mais button').on('click', function () { carregar(false); });
+
+        $(document).on('click', '.eb-ver-log', function () {
+            var id = $(this).attr('data-id');
+            $('#eb-log-modal-titulo').text('Log #' + id);
+            $('#eb-log-modal-sub').text('');
+            var $corpo = $('#eb-log-modal-corpo').empty().append(el('div', 'eb-vazio').append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...'));
+            $('#eb-log-modal').modal('show');
+            $.ajax({url: urlLogs + '/' + encodeURIComponent(id), dataType: 'json'})
+                .done(function (dados) {
+                    var l = dados.log;
+                    var o = origens[l.origem] || {texto: l.origem};
+                    $('#eb-log-modal-sub').text(l.data + ' · ' + o.texto + ' · ' + l.acao);
+                    var $dl = el('dl', 'dl-horizontal');
+                    $.each([
+                        ['Resultado', (l.sucesso ? 'OK' : 'Erro') + (l.http_status ? ' (HTTP ' + l.http_status + ')' : '')],
+                        ['Mensagem', l.mensagem || '–'], ['Cliente', l.unidade || '–'], ['Titular', l.documento || '–'],
+                        ['Conta', l.conta || (l.conta_id ? '#' + l.conta_id : '–')], ['Usuário', l.usuario || '–'], ['IP', l.ip || '–'],
+                        ['Duração', l.duracao_ms !== null ? l.duracao_ms + ' ms' : '–']
+                    ], function (i, it) { $dl.append(el('dt', '', it[0])).append(el('dd', '', it[1])); });
+                    $corpo.empty().append($dl);
+                    if (l.detalhe) { $corpo.append(el('h5', '', 'Enviado e recebido')).append(el('pre', 'eb-log-detalhe', l.detalhe)); }
+                })
+                .fail(function (xhr) {
+                    $corpo.empty().append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível abrir o registro')));
+                });
+        });
+    });
+</script>
+<?php } ?>

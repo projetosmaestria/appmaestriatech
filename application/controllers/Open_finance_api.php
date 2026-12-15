@@ -380,7 +380,7 @@ class Open_finance_api extends CI_Controller {
     }
 
     /**
-     * Log de cada resposta (Open Finance > aba Logs do Xkey Chamados): o que o sistema enviou (sem o token: só os 4 últimos
+     * Log de cada resposta (Extrato bancário > aba Logs do Xkey Chamados): o que o sistema enviou (sem o token: só os 4 últimos
      * caracteres) e o que voltou (o extrato entra só pela quantidade de lançamentos).
      */
     private function registrar_log($dados, $status)

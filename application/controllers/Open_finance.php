@@ -9,7 +9,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * - index: a tela; a comparação é carregada por consultar() (consulta na hora, só leitura).
  * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela) e grava a fotografia.
  * - historico, detalhe e comparar: só os dados gravados nas apurações (nada da TecnoSpeed nem das habilitações atuais).
- * - logs: o log do Open Finance (API do token, chamadas à TecnoSpeed e rotina; libraries/Open_finance_log.php).
  *
  * Integração com a TecnoSpeed em libraries/Tecnospeed_open_finance.php; regras e gravação em models/Open_finance_model.php.
  * Só a Xkey (empresa 1) consulta: os pagadores são os clientes do ERP, e o admin de outra empresa passaria pelo has_permissao.
@@ -18,7 +17,6 @@ class Open_finance extends Admin_Controller {
 
     const EMPRESA_XKEY = 1;
     const POR_PAGINA_HISTORICO = 30;
-    const POR_PAGINA_LOGS = 50;
     const TEMPO_LIMITE_SEG = 180;
 
     public function __construct()
@@ -40,7 +38,6 @@ class Open_finance extends Admin_Controller {
         $this->data['message'] = $this->session->flashdata('message');
         $this->data['pode_apurar'] = $this->ion_auth->has_permissao('open_finance', 'apurar');
         $this->data['pode_historico'] = $this->ion_auth->has_permissao('open_finance', 'historico');
-        $this->data['pode_logs'] = $this->ion_auth->has_permissao('open_finance', 'logs');
         $this->data['situacoes'] = $this->open_finance_model->situacoes();
         $this->data['rotulos_situacoes'] = $this->open_finance_model->rotulos_situacoes();
         $this->template->admin_render('admin/open_finance/index', $this->data);
@@ -210,90 +207,7 @@ class Open_finance extends Admin_Controller {
         ));
     }
 
-    /**
-     * Log do Open Finance. Sem id: a lista (filtros data_de, data_ate em DD/MM/AAAA ou AAAA-MM-DD, origem, so_erros,
-     * busca, conta_id; paginação por inicio). Com id: uma linha com o detalhe (o que foi enviado e o que voltou).
-     */
-    public function logs($id = null)
-    {
-        if (!$this->exigir_acesso('logs')) {
-            return;
-        }
-        $this->load->library('open_finance_log');
-        if (!$this->open_finance_log->tabela()) {
-            $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance ainda não foi criado neste servidor: aplique o script sql/2026-12-15_open_finance_logs.sql.'), 422);
-            return;
-        }
-        if ($id !== null) {
-            $l = $this->open_finance_log->detalhe((int) $id);
-            if (!$l) {
-                $this->responder_json(array('erro' => true, 'msg' => 'Registro do log não encontrado.'), 404);
-                return;
-            }
-            $detalhe = json_decode((string) $l->detalhe, true);
-            $this->responder_json(array('erro' => false, 'log' => $this->log_json($l) + array(
-                'detalhe' => $detalhe !== null ? json_encode($detalhe, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : (string) $l->detalhe,
-            )));
-            return;
-        }
-        $origens = array('API', 'TECNOSPEED', 'ROTINA', 'TELA');
-        $filtros = array(
-            'data_de' => $this->data_filtro($this->input->get('data_de')),
-            'data_ate' => $this->data_filtro($this->input->get('data_ate')),
-            'origem' => in_array($this->input->get('origem'), $origens, true) ? $this->input->get('origem') : '',
-            'so_erros' => $this->input->get('so_erros') === '1',
-            'busca' => mb_substr(trim((string) $this->input->get('busca')), 0, 100, 'UTF-8'),
-            'conta_id' => (int) $this->input->get('conta_id'),
-        );
-        $inicio = max(0, (int) $this->input->get('inicio'));
-        $linhas = array();
-        foreach ($this->open_finance_log->listar($filtros, $inicio, self::POR_PAGINA_LOGS) as $l) {
-            $linhas[] = $this->log_json($l);
-        }
-        $total = $this->open_finance_log->total($filtros);
-        $this->responder_json(array(
-            'erro' => false,
-            'logs' => $linhas,
-            'total' => $total,
-            'proximo' => $inicio + count($linhas) < $total ? $inicio + count($linhas) : null,
-        ));
-    }
-
     /* ------------------------------------------------------------------ */
-
-    private function log_json($l)
-    {
-        $conta = '';
-        if (!empty($l->banco)) {
-            $conta = trim(($l->apelido ? $l->apelido . ' · ' : '') . 'Banco ' . $l->banco . ' · Ag. ' . $l->agencia . ' · Conta ' . $l->conta);
-        }
-        return array(
-            'id' => (int) $l->id,
-            'data' => $this->data_hora($l->criado_em),
-            'origem' => (string) $l->origem,
-            'acao' => (string) $l->acao,
-            'sucesso' => $l->sucesso === 'S',
-            'http_status' => $l->http_status !== null ? (int) $l->http_status : null,
-            'unidade' => (string) $l->unidade_nome,
-            'unidade_id' => $l->unidade_id !== null ? (int) $l->unidade_id : null,
-            'conta_id' => $l->conta_id !== null ? (int) $l->conta_id : null,
-            'conta' => $conta,
-            'documento' => $this->formatar_documento($l->documento),
-            'mensagem' => (string) $l->mensagem,
-            'usuario' => (string) $l->usuario,
-            'ip' => (string) $l->ip,
-            'duracao_ms' => $l->duracao_ms !== null ? (int) $l->duracao_ms : null,
-        );
-    }
-
-    private function data_filtro($valor)
-    {
-        $valor = trim((string) $valor);
-        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $valor, $m)) {
-            $valor = $m[3] . '-' . $m[2] . '-' . $m[1];
-        }
-        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $valor) && strtotime($valor) ? $valor : '';
-    }
 
     // Consulta a TecnoSpeed e as habilitações agora. Lança RuntimeException quando a TecnoSpeed falha.
     private function comparacao_atual()
@@ -337,7 +251,6 @@ class Open_finance extends Admin_Controller {
             'index' => 'Você não tem permissão para consultar o Open Finance.',
             'apurar' => 'Você não tem permissão para executar o apurador do Open Finance.',
             'historico' => 'Você não tem permissão para consultar o histórico de apurações do Open Finance.',
-            'logs' => 'Você não tem permissão para consultar o log do Open Finance.',
         );
         $this->responder_json(array('erro' => true, 'msg' => $mensagens[$permissao]), 403);
         return false;

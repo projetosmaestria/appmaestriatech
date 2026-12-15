@@ -1,7 +1,7 @@
 <?php
 defined('BASEPATH') OR exit('No direct script access allowed');
-// Tela Open Finance: comparação atual (TecnoSpeed x habilitações), APURADOR, histórico de apurações e log.
-// Os dados chegam por AJAX (consultar, apurar, historico, detalhe, comparar, logs) e entram no DOM só por .text().
+// Tela Open Finance: comparação atual (TecnoSpeed x habilitações), APURADOR e histórico de apurações.
+// Os dados chegam por AJAX (consultar, apurar, historico, detalhe, comparar) e entram no DOM só por .text().
 ?>
 <div class="content-wrapper">
     <section class="content-header">
@@ -12,11 +12,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     <section class="content of-page">
         <?php if (!empty($message)) { echo $message; } ?>
 
-        <?php if ($pode_historico || $pode_logs) { ?>
+        <?php if ($pode_historico) { ?>
             <nav class="of-abas">
                 <a href="#" class="is-ativa" data-aba="atual"><i class="fa fa-exchange"></i> Comparação atual</a>
-                <?php if ($pode_historico) { ?><a href="#" data-aba="historico"><i class="fa fa-history"></i> Histórico de apurações</a><?php } ?>
-                <?php if ($pode_logs) { ?><a href="#" data-aba="logs"><i class="fa fa-list-alt"></i> Logs</a><?php } ?>
+                <a href="#" data-aba="historico"><i class="fa fa-history"></i> Histórico de apurações</a>
             </nav>
         <?php } ?>
 
@@ -113,51 +112,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 </div>
             </div>
         <?php } ?>
-
-        <?php if ($pode_logs) { ?>
-            <div id="of-aba-logs" style="display:none">
-                <div class="box">
-                    <div class="box-header with-border of-toolbar">
-                        <label class="of-rotulo" for="of-log-de">De</label>
-                        <input type="date" id="of-log-de" class="form-control of-filtro" style="min-width:140px" value="<?php echo date('Y-m-d', strtotime('-7 days')) ?>">
-                        <label class="of-rotulo" for="of-log-ate">até</label>
-                        <input type="date" id="of-log-ate" class="form-control of-filtro" style="min-width:140px" value="<?php echo date('Y-m-d') ?>">
-                        <select id="of-log-origem" class="form-control of-filtro" title="Origem">
-                            <option value="">Todas as origens</option>
-                            <option value="API">API (outro sistema pelo token)</option>
-                            <option value="TECNOSPEED">TecnoSpeed (chamadas ao provedor)</option>
-                            <option value="ROTINA">Rotina automática</option>
-                            <option value="TELA">Xkey Chamados (tela)</option>
-                        </select>
-                        <input type="search" id="of-log-busca" class="form-control of-busca" placeholder="CNPJ/CPF, conta, cliente ou texto da mensagem">
-                        <label class="of-rotulo" style="font-weight:normal"><input type="checkbox" id="of-log-erros"> Só erros</label>
-                        <button type="button" class="btn btn-primary" id="of-log-filtrar"><i class="fa fa-search"></i> Filtrar</button>
-                        <span class="of-consultado" id="of-log-total"></span>
-                    </div>
-                    <div id="of-log-alerta"></div>
-                    <div class="box-body table-responsive no-padding">
-                        <table class="table of-tabela">
-                            <thead>
-                                <tr>
-                                    <th style="width:150px">Data/Hora</th>
-                                    <th style="width:110px">Origem</th>
-                                    <th style="width:200px">Ação</th>
-                                    <th>Cliente / titular</th>
-                                    <th>Conta</th>
-                                    <th style="width:90px">Resultado</th>
-                                    <th>Mensagem</th>
-                                    <th style="width:70px"></th>
-                                </tr>
-                            </thead>
-                            <tbody id="of-log-linhas"></tbody>
-                        </table>
-                    </div>
-                    <div class="box-footer text-center" id="of-log-mais" style="display:none">
-                        <button type="button" class="btn btn-default btn-sm"><i class="fa fa-angle-double-down"></i> Carregar mais</button>
-                    </div>
-                </div>
-            </div>
-        <?php } ?>
     </section>
 </div>
 
@@ -182,7 +136,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .of-abas a { padding: 8px 16px; color: #555; border-bottom: 3px solid transparent; margin-bottom: -1px; font-weight: 600; }
     .of-abas a:hover { color: #3c8dbc; }
     .of-abas a.is-ativa { color: #3c8dbc; border-bottom-color: #3c8dbc; }
-    .of-log-detalhe { max-height: 420px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
     .of-kpi { display: block; background: #fff; border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, .1); padding: 14px 16px; margin-bottom: 15px; color: #333; transition: box-shadow .15s; }
     a.of-kpi:hover { color: #333; box-shadow: 0 3px 10px rgba(0, 0, 0, .15); }
     .of-kpi.is-selecionado { box-shadow: 0 0 0 2px #3c8dbc; }
@@ -497,8 +450,13 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         var proximo = null;
         var apuracoes = [];
 
-        // A troca de aba fica no script das abas (fim da página), que avisa por 'of:aba'.
-        $(document).on('of:aba', function (e, aba) {
+        $('.of-abas a').on('click', function (e) {
+            e.preventDefault();
+            var aba = $(this).attr('data-aba');
+            $('.of-abas a').removeClass('is-ativa');
+            $(this).addClass('is-ativa');
+            $('#of-aba-atual').toggle(aba === 'atual');
+            $('#of-aba-historico').toggle(aba === 'historico');
             if (aba === 'historico' && !historicoCarregado) { carregarHistorico(true); }
         });
 
@@ -704,128 +662,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 })
                 .fail(function (xhr) {
                     $('#of-modal-corpo').empty().append(el('div', 'alert alert-danger', mensagemErro(xhr, 'Não foi possível comparar as apurações')));
-                });
-        });
-    });
-</script>
-
-<script type="text/javascript">
-    // Abas e log do Open Finance (aba Logs: API do token, chamadas à TecnoSpeed e rotina). Texto só por .text().
-    $(function () {
-        $('.of-abas a').on('click', function (e) {
-            e.preventDefault();
-            var aba = $(this).attr('data-aba');
-            $('.of-abas a').removeClass('is-ativa');
-            $(this).addClass('is-ativa');
-            $.each(['atual', 'historico', 'logs'], function (i, nome) { $('#of-aba-' + nome).toggle(aba === nome); });
-            $(document).trigger('of:aba', [aba]);
-        });
-
-        var $linhas = $('#of-log-linhas');
-        if (!$linhas.length) { return; }
-        var urlLogs = '<?php echo site_url('open_finance/logs') ?>';
-        var carregado = false;
-        var proximo = null;
-        var origens = {
-            API: {texto: 'API', classe: 'label-primary'},
-            TECNOSPEED: {texto: 'TecnoSpeed', classe: 'label-info'},
-            ROTINA: {texto: 'Rotina', classe: 'label-default'},
-            TELA: {texto: 'Xkey Chamados', classe: 'bg-purple'}
-        };
-
-        function el(tag, classe, texto) {
-            var $e = $(document.createElement(tag));
-            if (classe) { $e.addClass(classe); }
-            if (texto !== undefined && texto !== null) { $e.text(texto); }
-            return $e;
-        }
-        function erroDe(xhr, padrao) {
-            var r = xhr && xhr.responseJSON;
-            return (r && (r.msg || r.mensagem)) || padrao + ' (' + (xhr && xhr.status ? 'HTTP ' + xhr.status : 'sem resposta') + ').';
-        }
-        function filtros(inicio) {
-            return {
-                data_de: $('#of-log-de').val(), data_ate: $('#of-log-ate').val(), origem: $('#of-log-origem').val(),
-                busca: $.trim($('#of-log-busca').val()), so_erros: $('#of-log-erros').is(':checked') ? '1' : '', inicio: inicio
-            };
-        }
-        function linha(l) {
-            var $tr = el('tr', 'of-historico-linha');
-            $tr.append(el('td', '', l.data));
-            var o = origens[l.origem] || {texto: l.origem, classe: 'label-default'};
-            $tr.append(el('td').append(el('span', 'label ' + o.classe, o.texto)));
-            $tr.append(el('td', '', l.acao));
-            var $cli = el('td');
-            $cli.append(el('div', '', l.unidade || '–'));
-            if (l.documento) { $cli.append(el('small', 'text-muted', l.documento)); }
-            $tr.append($cli);
-            $tr.append(el('td', '', l.conta || (l.conta_id ? '#' + l.conta_id : '–')));
-            var $res = el('td').append(el('span', 'label ' + (l.sucesso ? 'label-success' : 'label-danger'), l.sucesso ? 'OK' : 'Erro'));
-            if (l.http_status) { $res.append(el('small', 'text-muted', ' ' + l.http_status)); }
-            $tr.append($res);
-            $tr.append(el('td', l.sucesso ? '' : 'text-red', l.mensagem));
-            $tr.append(el('td').append(el('button', 'btn btn-default btn-xs of-ver-log').attr({type: 'button', 'data-id': l.id, title: 'Ver o que foi enviado e o que voltou'})
-                .append(el('i', 'fa fa-eye'))));
-            return $tr;
-        }
-        function carregar(doInicio) {
-            if (doInicio) {
-                $linhas.empty().append(el('tr').append(el('td', 'of-vazio').attr('colspan', 8)
-                    .append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' Carregando o log...'))));
-            }
-            $('#of-log-alerta').empty();
-            $.ajax({url: urlLogs, data: filtros(doInicio ? 0 : proximo), dataType: 'json'})
-                .done(function (dados) {
-                    carregado = true;
-                    if (doInicio) { $linhas.empty(); }
-                    $.each(dados.logs, function (i, l) { $linhas.append(linha(l)); });
-                    if (doInicio && !dados.logs.length) {
-                        $linhas.append(el('tr').append(el('td', 'of-vazio', 'Nenhum registro no período com esses filtros.').attr('colspan', 8)));
-                    }
-                    proximo = dados.proximo;
-                    $('#of-log-mais').toggle(proximo !== null);
-                    $('#of-log-total').text(dados.total + ' registro' + (dados.total === 1 ? '' : 's'));
-                })
-                .fail(function (xhr) {
-                    if (doInicio) { $linhas.empty(); }
-                    $('#of-log-alerta').empty().append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível carregar o log')));
-                });
-        }
-
-        $(document).on('of:aba', function (e, aba) {
-            if (aba === 'logs' && !carregado) { carregar(true); }
-        });
-        $('#of-log-filtrar').on('click', function () { carregar(true); });
-        $('#of-log-busca').on('keydown', function (e) { if (e.which === 13) { e.preventDefault(); carregar(true); } });
-        $('#of-log-origem, #of-log-erros').on('change', function () { carregar(true); });
-        $('#of-log-mais button').on('click', function () { carregar(false); });
-
-        $(document).on('click', '.of-ver-log', function () {
-            var id = $(this).attr('data-id');
-            $('#of-modal-titulo').text('Log #' + id);
-            $('#of-modal-subtitulo').text('');
-            var $corpo = $('#of-modal-corpo').empty().append(el('div', 'of-vazio').append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' Carregando...')));
-            $('#of-modal').modal('show');
-            $.ajax({url: urlLogs + '/' + encodeURIComponent(id), dataType: 'json'})
-                .done(function (dados) {
-                    var l = dados.log;
-                    var o = origens[l.origem] || {texto: l.origem};
-                    $('#of-modal-subtitulo').text(l.data + ' · ' + o.texto + ' · ' + l.acao);
-                    var $dl = el('dl', 'dl-horizontal');
-                    var itens = [
-                        ['Resultado', (l.sucesso ? 'OK' : 'Erro') + (l.http_status ? ' (HTTP ' + l.http_status + ')' : '')],
-                        ['Mensagem', l.mensagem || '–'], ['Cliente', l.unidade || '–'], ['Titular', l.documento || '–'],
-                        ['Conta', l.conta || (l.conta_id ? '#' + l.conta_id : '–')], ['Usuário', l.usuario || '–'], ['IP', l.ip || '–'],
-                        ['Duração', l.duracao_ms !== null ? l.duracao_ms + ' ms' : '–']
-                    ];
-                    $.each(itens, function (i, it) { $dl.append(el('dt', '', it[0])).append(el('dd', '', it[1])); });
-                    $corpo.empty().append($dl);
-                    if (l.detalhe) {
-                        $corpo.append(el('h5', '', 'Enviado e recebido')).append(el('pre', 'of-log-detalhe', l.detalhe));
-                    }
-                })
-                .fail(function (xhr) {
-                    $corpo.empty().append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível abrir o registro')));
                 });
         });
     });
