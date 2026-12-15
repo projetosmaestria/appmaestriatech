@@ -5,15 +5,19 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * API do Open Finance do Xkey Chamados (chamado 52445): a ponte do extrato bancário para qualquer sistema, em qualquer
  * ambiente, pelo endereço do Xkey Chamados. Não tem relação com o SAX Web ERP nem com as contas vinculadas por ele.
  *
- * Autenticação: headers X-Cnpj (CNPJ da unidade habilitada, com ou sem máscara) e X-Token (token da unidade, gerado na
- * habilitação do produto "SAX - OpenFinance" e mostrado em Habilitações > card do produto > Contas bancárias).
+ * Autenticação: X-Token (token da unidade, gerado na habilitação do produto "SAX - OpenFinance" e mostrado em
+ * Habilitações > card do produto > Token da API) e X-Cnpj (CNPJ ou CPF do TITULAR da conta, com ou sem máscara). O token
+ * diz de quem é a licença: a conta pode ser de qualquer titular (a matriz cadastra contas de filiais ou de outras
+ * empresas com o token dela) e ocupa vaga na quantidade do módulo OpenFinance da habilitação da unidade do token
+ * (somada entre matriz e filiais).
  *
- *   POST api/open_finance/conta    { banco, agencia, agencia_digito?, conta, conta_digito?, apelido?, inicio?, fim? }
+ *   POST api/open_finance/conta    { banco, agencia, agencia_digito?, conta, conta_digito?, apelido?, titular_nome?, inicio?, fim? }
  *        conta não cadastrada: cadastra na TecnoSpeed (dentro da quantidade de contas da habilitação) e devolve o link
  *        do conector para o titular dar o consentimento no banco (201); aguardando o banco: o mesmo link (200);
- *        liberada: o extrato do período (padrão: últimos 30 dias) e o saldo (200).
- *   GET  api/open_finance/contas   contas do CNPJ (situação, link das pendentes, saldo) e as vagas da licença.
- *   GET  api/open_finance/extrato?conta=<id>&inicio=&fim=   só o extrato de uma conta.
+ *        liberada: o extrato do período (padrão: últimos 30 dias) e o saldo (200). titular_nome é obrigatório quando o
+ *        X-Cnpj não é da unidade do token nem de uma filial dela (a TecnoSpeed pede o nome do titular).
+ *   GET  api/open_finance/contas   contas do titular do X-Cnpj cadastradas com o token (situação, link, saldo) e as vagas.
+ *   GET  api/open_finance/extrato?conta=<id>&inicio=&fim=   só o extrato de uma conta do titular do X-Cnpj.
  *
  * Só lê o que a rotina automática (crons open_finance, Open_finance_xkey::rotina) gravou: a única chamada à TecnoSpeed
  * daqui é o cadastro da conta nova (o mesmo do card da habilitação). Documentação: docs/open_finance_api.md.
@@ -26,8 +30,9 @@ class Open_finance_api extends CI_Controller {
     const DIAS_PADRAO = 30;
     const DIAS_MAXIMO = 366;
 
-    private $unidade = null;
-    private $documento = '';
+    private $unidade = null;   // unidade dona do token (licença)
+    private $documento = '';   // CNPJ/CPF do titular da conta (X-Cnpj)
+    private $grupo = '';       // grupo da licença (raiz do CNPJ da unidade do token)
 
     public function __construct()
     {
@@ -64,9 +69,10 @@ class Open_finance_api extends CI_Controller {
             @set_time_limit(180);
             try {
                 $conta = $this->open_finance_xkey->habilitar(array(
-                    'unidade_id' => (int) $this->unidade->id, 'cnpj_pagador' => '', 'apelido' => (string) $this->campo('apelido'),
+                    'unidade_id' => (int) $this->unidade->id, 'cnpj_pagador' => $this->documento, 'apelido' => (string) $this->campo('apelido'),
                     'banco' => $banco, 'agencia' => $agencia, 'agencia_digito' => (string) $this->campo('agencia_digito'),
                     'conta' => $conta_num, 'conta_digito' => (string) $this->campo('conta_digito'),
+                    'permitir_outra_raiz' => true, 'titular_nome' => (string) $this->campo('titular_nome'),
                 ), null);
             } catch (RuntimeException $e) {
                 $this->erro($e->getCode() >= 400 ? $e->getCode() : 422, $e->getMessage());
@@ -109,10 +115,10 @@ class Open_finance_api extends CI_Controller {
         if (!$this->exigir('GET')) {
             return;
         }
-        $grupo = Open_finance_contas_model::grupo($this->documento);
+        $grupo = $this->grupo;
         $licenca = $this->of_contas->licenca($grupo);
         $contas = array();
-        foreach ($this->of_contas->contas_para_api($this->unidade->id) as $c) {
+        foreach ($this->contas_do_titular() as $c) {
             $contas[] = $this->conta_json($c);
         }
         $usadas = $this->of_contas->ativas($grupo);
@@ -123,7 +129,7 @@ class Open_finance_api extends CI_Controller {
                 'limite' => (int) $licenca['limite'],
                 'em_uso' => $usadas,
                 'livres' => max(0, (int) $licenca['limite'] - $usadas),
-                'observacao' => 'Vagas somadas entre matriz e filiais (mesma raiz de CNPJ)' . ($licenca['saxweb'] ? '; as contas do SAX Web ERP também ocupam vaga e são contadas no cadastro.' : '.'),
+                'observacao' => 'Vagas da habilitação da unidade do token, somadas entre matriz e filiais e com as contas de todos os titulares cadastradas com ela' . ($licenca['saxweb'] ? '; as contas do SAX Web ERP também ocupam vaga e são contadas no cadastro.' : '.'),
             ),
         ));
     }
@@ -135,7 +141,7 @@ class Open_finance_api extends CI_Controller {
             return;
         }
         $conta = $this->of_contas->por_id((int) $this->input->get('conta'));
-        if (!$conta || (int) $conta->unidade_id !== (int) $this->unidade->id) {
+        if (!$conta || (int) $conta->unidade_id !== (int) $this->unidade->id || $this->digitos($conta->cnpj_pagador) !== $this->documento) {
             $this->erro(404, 'Conta não encontrada para este CNPJ (informe conta = id devolvido em contas).');
             return;
         }
@@ -175,32 +181,49 @@ class Open_finance_api extends CI_Controller {
             }
         }
         if ($cnpj === '' || $token === '') {
-            $this->erro(401, 'Informe os headers X-Cnpj e X-Token.');
+            $this->erro(401, 'Informe os headers X-Cnpj (CNPJ ou CPF do titular da conta) e X-Token.');
             return false;
         }
+        // O token diz de quem é a licença; o X-Cnpj é o titular da conta (pode ser de outra empresa)
         $unidade = $this->of_contas->unidade_do_token($token);
-        if (!$unidade || Open_finance_contas_model::documento_da_unidade($unidade) !== $cnpj) {
-            $this->erro(401, 'CNPJ ou token inválido.');
+        if (!$unidade) {
+            $this->erro(401, 'Token inválido.');
             return false;
         }
-        $licenca = $this->of_contas->licenca(Open_finance_contas_model::grupo($cnpj));
+        if (!in_array(strlen($cnpj), array(11, 14), true)) {
+            $this->erro(422, 'X-Cnpj inválido: informe o CNPJ (14 dígitos) ou o CPF (11 dígitos) do titular da conta.');
+            return false;
+        }
+        $grupo = Open_finance_contas_model::grupo(Open_finance_contas_model::documento_da_unidade($unidade));
+        $licenca = $grupo !== '' ? $this->of_contas->licenca($grupo) : array('limite' => 0);
         if ((int) $licenca['limite'] <= 0) {
-            $this->erro(403, 'Este CNPJ não tem habilitação vigente do SAX - OpenFinance (com quantidade de contas no módulo OpenFinance).');
+            $this->erro(403, 'A unidade deste token não tem habilitação vigente do SAX - OpenFinance (com quantidade de contas no módulo OpenFinance).');
             return false;
         }
         $this->unidade = $unidade;
         $this->documento = $cnpj;
+        $this->grupo = $grupo;
         return true;
     }
 
-    /** Conta da unidade com o mesmo banco, agência e número (sem zeros à esquerda; o dígito não precisa vir). */
+    /** Contas cadastradas com o token (unidade) cujo titular é o X-Cnpj. */
+    private function contas_do_titular()
+    {
+        $doc = $this->documento;
+        $digitos = function ($v) { return preg_replace('/\D/', '', (string) $v); };
+        return array_values(array_filter($this->of_contas->contas_para_api($this->unidade->id), function ($c) use ($doc, $digitos) {
+            return $digitos($c->cnpj_pagador) === $doc;
+        }));
+    }
+
+    /** Conta do titular com o mesmo banco, agência e número (sem zeros à esquerda; o dígito não precisa vir). */
     private function localizar($banco, $agencia, $conta)
     {
         $base = function ($valor) {
             $partes = explode('-', (string) $valor);
             return ltrim(preg_replace('/\D/', '', $partes[0]), '0');
         };
-        foreach ($this->of_contas->contas_para_api($this->unidade->id) as $c) {
+        foreach ($this->contas_do_titular() as $c) {
             if ($c->banco === $banco && $base($c->agencia) === ltrim($agencia, '0') && $base($c->conta) === ltrim($conta, '0')) {
                 return $c;
             }

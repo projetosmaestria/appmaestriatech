@@ -231,6 +231,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             }
             if (item.open_finance) {
                 botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas"><i class="fa fa-bank"></i> Contas bancárias</button>'));
+                // Atalho para o token da API (fica no mesmo painel, na seção "API do Open Finance")
+                botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas" data-foco="api"><i class="fa fa-key"></i> Token da API</button>'));
             }
             botoes.append($('<button type="button" class="btn btn-default btn-xs js-app"><i class="fa fa-plug"></i> Dados do APP</button>'));
             if (item.historico.length) {
@@ -768,8 +770,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         function ofCarregar(painel, mensagem, tipo) {
             painel.empty().append(el('div', 'text-muted', 'Carregando contas...').prepend('<i class="fa fa-spinner fa-spin"></i> '));
             $.post(urlBase + 'open_finance_contas', {id_cliente: clienteAtual.id}, null, 'json')
-                .done(function(r) { ofMontar(painel, r, mensagem, tipo); })
+                .done(function(r) { ofMontar(painel, r, mensagem, tipo); ofFocar(painel); })
                 .fail(function(xhr) { painel.empty().append(el('div', 'text-red', ofErro(xhr, 'Não foi possível carregar as contas.'))); });
+        }
+
+        // Aberto pelo botão "Token da API": leva até a seção da API
+        function ofFocar(painel) {
+            var api = painel.find('.habil-of-api');
+            if (painel.data('foco') === 'api' && api.length) { api[0].scrollIntoView({block: 'nearest'}); }
         }
 
         function ofMontar(painel, r, mensagem, tipo) {
@@ -783,18 +791,25 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 topo.append($('<a href="#" class="js-of-uso"> conferir com o ERP</a>'));
             }
             painel.append(topo);
+            // API do Open Finance (api/open_finance/*): outro sistema usa o CNPJ e o token para cadastrar a conta e buscar o extrato.
+            // Sempre visível no SAX - OpenFinance: sem token (ou com falha ao criar), a opção de gerar continua aqui.
+            var api = el('div', 'habil-of-api');
+            api.append(el('div', 'habil-of-subtitulo', 'API do Open Finance (outros sistemas)'));
+            api.append(el('div', 'text-muted habil-of-info', 'POST ' + r.api_url + ' · X-Cnpj: ' + r.api_cnpj));
+            var l = el('div', 'habil-of-l1');
             if (r.api_token) {
-                // API do Open Finance (api/open_finance/*): outro sistema usa o CNPJ e o token para cadastrar a conta e buscar o extrato
-                var api = el('div', 'habil-of-api');
-                api.append(el('div', 'habil-of-subtitulo', 'API do Open Finance (outros sistemas)'));
-                api.append(el('div', 'text-muted habil-of-info', 'POST ' + r.api_url + ' · X-Cnpj: ' + r.api_cnpj));
-                var l = el('div', 'habil-of-l1');
                 l.append(el('code', '', 'X-Token: ' + r.api_token.substr(0, 6) + '…' + r.api_token.substr(-4)));
                 l.append($('<a href="#" class="js-of-copiar"></a>').attr('data-link', r.api_token).append('<i class="fa fa-copy"></i> ').append(document.createTextNode('Copiar token')));
                 l.append($('<button type="button" class="btn btn-default btn-xs js-of-token"><i class="fa fa-refresh"></i> Gerar novo</button>'));
-                api.append(l);
-                painel.append(api);
+            } else {
+                l.append(el('span', 'text-muted', 'Nenhum token gerado para esta unidade.'));
+                l.append($('<button type="button" class="btn btn-primary btn-xs js-of-token" data-primeiro="1"><i class="fa fa-key"></i> Gerar token</button>'));
             }
+            api.append(l);
+            if (r.api_token_erro) {
+                api.append(el('div', 'text-red habil-of-info', r.api_token_erro));
+            }
+            painel.append(api);
             if (r.limite <= 0) {
                 painel.append(el('p', 'text-red', 'Sem quantidade liberada: informe a quantidade de contas no módulo OpenFinance (Editar) com a habilitação vigente.'));
             }
@@ -847,9 +862,13 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         modal.on('click', '.js-of-contas', function() {
             var card = $(this).closest('.habil-card');
             var painel = card.find('.habil-card-of');
-            card.find('.habil-card-editar, .habil-card-status, .habil-historico, .habil-card-app').hide();
-            if (painel.is(':visible')) { painel.hide(); return; }
-            painel.show();
+            var foco = $(this).data('foco') || '';
+            card.find('.habil-card-editar, .habil-card-status, .habil-historico').hide();
+            // O mesmo botão fecha o painel; o outro (contas / token) só leva até a seção dele
+            var visivel = painel.is(':visible');
+            if (visivel && painel.data('foco') === foco) { painel.hide(); return; }
+            painel.data('foco', foco).show();
+            if (visivel) { ofFocar(painel); return; }
             ofCarregar(painel);
         });
 
@@ -882,10 +901,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         modal.on('click', '.js-of-token', function() {
             var botao = $(this);
             var painel = botao.closest('.habil-card-of');
-            if (!window.confirm('Gerar outro token da API do Open Finance? O atual para de valer na hora e o sistema que usa a API precisa receber o novo.')) { return; }
+            var primeiro = String(botao.data('primeiro')) === '1';
+            if (!primeiro && !window.confirm('Gerar outro token da API do Open Finance? O atual para de valer na hora e o sistema que usa a API precisa receber o novo.')) { return; }
             botao.prop('disabled', true);
             $.post(urlBase + 'open_finance_token', {id_cliente: clienteAtual.id}, null, 'json')
-                .done(function(r) { ofCarregar(painel, r.msg); })
+                .done(function(r) { ofCarregar(painel, primeiro ? 'Token gerado. Passe o CNPJ e o token ao sistema que vai usar a API.' : r.msg); })
                 .fail(function(xhr) { ofCarregar(painel, ofErro(xhr, 'Não foi possível gerar o token.'), 'danger'); });
         });
 

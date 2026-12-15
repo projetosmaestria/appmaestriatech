@@ -330,24 +330,45 @@ class Open_finance_contas_model extends CI_Model {
 
     const TABELA_TOKENS = 'open_finance_tokens';
 
-    /** Token da unidade; sem token, gera um quando $criar. Devolve '' sem token. */
+    /** Motivo da última falha ao ler ou gravar o token ('' sem falha), para a tela mostrar em vez de sumir com a opção. */
+    public $erro_token = '';
+
+    /** Token da unidade; sem token, gera um quando $criar. Devolve '' sem token (ou com falha no banco: ver $erro_token). */
     public function token_da_unidade($unidade_id, $criar = true)
     {
-        $l = $this->db->select('token')->get_where(self::TABELA_TOKENS, array('unidade_id' => (int) $unidade_id), 1)->row();
+        $this->erro_token = '';
+        $q = $this->db->select('token')->get_where(self::TABELA_TOKENS, array('unidade_id' => (int) $unidade_id), 1);
+        if ($q === false) {
+            return $this->falha_token('ler');
+        }
+        $l = $q->row();
         if ($l) {
             return (string) $l->token;
         }
         return $criar ? $this->gerar_token($unidade_id) : '';
     }
 
-    /** Gera um token novo para a unidade (o anterior para de valer). */
+    /** Gera um token novo para a unidade (o anterior para de valer). Devolve '' se o banco recusar (ver $erro_token). */
     public function gerar_token($unidade_id, $user_id = null)
     {
+        $this->erro_token = '';
         $token = bin2hex(function_exists('random_bytes') ? random_bytes(24) : openssl_random_pseudo_bytes(24));
-        $this->db->query("INSERT INTO " . self::TABELA_TOKENS . " (unidade_id, token, criado_em, criado_por) VALUES (?, ?, NOW(), ?)
+        $ok = $this->db->query("INSERT INTO " . self::TABELA_TOKENS . " (unidade_id, token, criado_em, criado_por) VALUES (?, ?, NOW(), ?)
             ON DUPLICATE KEY UPDATE token = VALUES(token), criado_em = VALUES(criado_em), criado_por = VALUES(criado_por), ultimo_uso_em = NULL",
             array((int) $unidade_id, $token, $user_id ? (int) $user_id : null));
-        return $token;
+        return $ok ? $token : $this->falha_token('gerar');
+    }
+
+    /** Registra a falha do banco no token (ex.: tabela sem o script sql/2026-12-14_open_finance_api_tokens.sql) e devolve ''. */
+    private function falha_token($acao)
+    {
+        $erro = $this->db->error();
+        log_message('error', 'Open Finance: não foi possível ' . $acao . ' o token da API: ' . (isset($erro['message']) ? $erro['message'] : ''));
+        $sem_tabela = isset($erro['code']) && (int) $erro['code'] === 1146;
+        $this->erro_token = $sem_tabela
+            ? 'A tabela dos tokens da API não existe neste banco: aplique o script sql/2026-12-14_open_finance_api_tokens.sql.'
+            : 'Não foi possível ' . $acao . ' o token da API agora. Tente novamente.';
+        return '';
     }
 
     /** Unidade (da empresa ID_EMPRESA_OPEN_FINANCE) dona do token, ou null. Anota o uso. */

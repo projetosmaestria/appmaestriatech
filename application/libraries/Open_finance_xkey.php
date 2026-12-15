@@ -85,7 +85,8 @@ class Open_finance_xkey {
 
     /**
      * Cadastra a conta na TecnoSpeed e grava como ativa. $d: unidade_id, cnpj_pagador (vazio = o da unidade), apelido,
-     * banco, agencia, agencia_digito, conta, conta_digito. Lança RuntimeException com a mensagem para a tela e, no código,
+     * banco, agencia, agencia_digito, conta, conta_digito; permitir_outra_raiz + titular_nome (API: titular de qualquer
+     * CNPJ/CPF, a vaga conta na licença da unidade do token; o card da habilitação aceita só a mesma raiz). Lança RuntimeException com a mensagem para a tela e, no código,
      * o status HTTP para a API (422 campos, 403 sem licença, 409 sem vaga ou já cadastrada, 502/503 TecnoSpeed).
      */
     public function habilitar($d, $user_id)
@@ -96,9 +97,19 @@ class Open_finance_xkey {
         }
         $doc_unidade = Open_finance_contas_model::documento_da_unidade($unidade);
         $pagador = Open_finance_contas_model::digitos($d['cnpj_pagador']) ?: $doc_unidade;
+        // A licença (vagas) é sempre a do grupo da unidade, qualquer que seja o titular da conta
         $grupo = Open_finance_contas_model::grupo($doc_unidade);
-        if ($grupo === '' || Open_finance_contas_model::grupo($pagador) !== $grupo) {
+        $outra_raiz = Open_finance_contas_model::grupo($pagador) !== $grupo;
+        $titular_nome = isset($d['titular_nome']) ? trim((string) $d['titular_nome']) : '';
+        if ($grupo === '' || Open_finance_contas_model::grupo($pagador) === '') {
+            throw new RuntimeException('CNPJ ou CPF do titular da conta inválido.', 422);
+        }
+        if ($outra_raiz && empty($d['permitir_outra_raiz'])) {
             throw new RuntimeException('O CNPJ do titular da conta precisa ser da unidade ou de uma filial dela (mesma raiz de CNPJ).', 422);
+        }
+        // Titular de outra empresa (API com o token da unidade): a TecnoSpeed pede o nome dele no cadastro do pagador
+        if ($outra_raiz && $titular_nome === '') {
+            throw new RuntimeException('Informe titular_nome (razão social ou nome do titular da conta): o CNPJ/CPF dele não é da unidade nem de uma filial.', 422);
         }
         $banco = Open_finance_contas_model::digitos($d['banco']);
         $agencia = Open_finance_contas_model::digitos($d['agencia']);
@@ -137,7 +148,7 @@ class Open_finance_xkey {
 
             // Pagador (titular). Já cadastrado: só garante o extrato ativo.
             $payer = array(
-                'name' => trim((string) ($unidade->razao_social ?: $unidade->unidade)),
+                'name' => $outra_raiz ? mb_substr($titular_nome, 0, 100, 'UTF-8') : trim((string) ($unidade->razao_social ?: $unidade->unidade)),
                 'cpfCnpj' => $pagador,
                 'neighborhood' => trim((string) ($unidade->bairro ?: $unidade->rua)),
                 'addressNumber' => trim((string) $unidade->numero),

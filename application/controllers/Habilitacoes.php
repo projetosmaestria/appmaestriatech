@@ -373,6 +373,7 @@ class Habilitacoes extends Admin_Controller {
             // API do Open Finance (api/open_finance/*): CNPJ desta unidade + token
             'api_cnpj' => Open_finance_contas_model::documento_da_unidade($this->of_contas->unidade($cliente->id)),
             'api_token' => $this->of_contas->token_da_unidade($cliente->id),
+            'api_token_erro' => $this->of_contas->erro_token,
             'api_url' => base_url('api/open_finance/conta')));
     }
 
@@ -389,7 +390,10 @@ class Habilitacoes extends Admin_Controller {
         }
         $user_id = (int) $this->session->userdata('user_id');
         $this->load->model('open_finance_contas_model', 'of_contas');
-        $this->of_contas->gerar_token($cliente->id, $user_id);
+        if ($this->of_contas->gerar_token($cliente->id, $user_id) === '') {
+            $this->responder_json(array('erro' => true, 'msg' => $this->of_contas->erro_token), 500);
+            return;
+        }
         log_message('info', 'Open Finance: token da API trocado para o cliente ' . $cliente->id . ' pelo usuário ' . $user_id);
         $this->responder_json(array('erro' => false, 'msg' => 'Token novo gerado: o anterior parou de valer. Passe o novo ao sistema que usa a API.'));
     }

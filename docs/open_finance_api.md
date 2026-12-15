@@ -26,8 +26,13 @@ Em todas as chamadas:
 
 | Header | Valor |
 |---|---|
-| `X-Cnpj` | CNPJ da unidade habilitada (com ou sem máscara) |
-| `X-Token` | Token da unidade (também aceito como `Authorization: Bearer <token>`) |
+| `X-Token` | Token da unidade habilitada (também aceito como `Authorization: Bearer <token>`): diz de quem é a licença |
+| `X-Cnpj` | CNPJ (ou CPF) do **titular da conta**, com ou sem máscara |
+
+O token é o que autoriza e define a licença: a matriz usa o token dela para cadastrar e consultar contas de qualquer
+titular (a própria matriz, as filiais ou outras empresas). Cada conta ocupa vaga na quantidade do módulo OpenFinance da
+habilitação da unidade do token (Habilitações > Produtos), somada entre a matriz e as filiais. As consultas devolvem só
+as contas do titular informado no `X-Cnpj`.
 
 Limite: 120 chamadas por minuto por IP (429 depois disso).
 
@@ -45,9 +50,11 @@ Corpo (JSON ou formulário):
 | `conta` | sim | `"13011534"` |
 | `conta_digito` | não | `"4"` |
 | `apelido` | não | `"Santander movimento"` (só no cadastro) |
+| `titular_nome` | quando o `X-Cnpj` não é da unidade do token nem de uma filial dela | `"Empresa Coligada Ltda"` (razão social ou nome do titular, pedido pela TecnoSpeed; só no cadastro) |
 | `inicio`, `fim` | não | `"2026-12-01"` ou `"01/12/2026"`; padrão: últimos 30 dias; no máximo 366 dias |
 
-A conta é localizada pelo banco, pela agência e pelo número (sem zeros à esquerda; o dígito não precisa vir).
+A conta é localizada pelo titular (`X-Cnpj`), pelo banco, pela agência e pelo número (sem zeros à esquerda; o dígito
+não precisa vir).
 
 | Situação da conta | Status | `situacao` | O que vem |
 |---|---|---|---|
@@ -83,7 +90,8 @@ Resposta com a conta liberada:
 
 ## GET /api/open_finance/contas
 
-As contas do CNPJ (ativas e inativas, com o `id` usado no extrato) e as vagas:
+As contas do titular do `X-Cnpj` cadastradas com o token (ativas e inativas, com o `id` usado no extrato) e as vagas
+da licença do token (de todos os titulares):
 
 ```json
 { "erro": false, "cnpj": "63354659000166", "contas": [ { "id": 12, "...": "..." } ],
@@ -102,20 +110,21 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 
 | Status | Quando |
 |---|---|
-| 401 | Sem `X-Cnpj`/`X-Token`, token inválido ou de outro CNPJ |
-| 403 | CNPJ sem habilitação vigente do SAX - OpenFinance (ou sem quantidade no módulo OpenFinance) |
-| 404 | Extrato de conta que não é do CNPJ |
+| 401 | Sem `X-Cnpj`/`X-Token` ou token inválido |
+| 403 | A unidade do token sem habilitação vigente do SAX - OpenFinance (ou sem quantidade no módulo OpenFinance) |
+| 404 | Extrato de conta que não é do titular do `X-Cnpj` ou não foi cadastrada com o token |
 | 405 | Método errado |
 | 409 | Sem vaga, conta inativa ou outra conta sendo cadastrada no mesmo momento |
-| 422 | Campos faltando ou datas inválidas |
+| 422 | Campos faltando, `X-Cnpj` que não é CNPJ nem CPF, `titular_nome` faltando (titular de outra empresa) ou datas inválidas |
 | 429 | Mais de 120 chamadas por minuto |
 | 502/503 | A TecnoSpeed recusou ou não respondeu o cadastro |
 
 ## Testar no Postman
 
 1. Crie um ambiente com as variáveis `url` = `https://app.xkeysti.com.br/v2` (ou `http://localhost/saxwebv2`),
-   `cnpj` e `token` (copiados do card da habilitação).
-2. Em cada requisição, na aba **Headers**: `X-Cnpj` = `{{cnpj}}` e `X-Token` = `{{token}}`.
+   `token` (copiado do card da habilitação, botão Token da API) e `cnpj` (CNPJ do titular da conta a testar).
+2. Em cada requisição, na aba **Headers**: `X-Cnpj` = `{{cnpj}}` e `X-Token` = `{{token}}`. Para uma conta de outra
+   empresa com o token da matriz, troque só o `cnpj` e mande `titular_nome` no corpo do cadastro.
 3. **Vagas e contas**: `GET {{url}}/api/open_finance/contas`.
 4. **Cadastrar uma conta**: `POST {{url}}/api/open_finance/conta`, aba **Body** > **raw** > **JSON**:
    `{ "banco": "033", "agencia": "4541", "agencia_digito": "7", "conta": "13011534", "conta_digito": "4", "apelido": "Teste" }`.
