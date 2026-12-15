@@ -154,6 +154,15 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                                     <tbody id="eb-hash-linhas"></tbody>
                                 </table>
                             </div>
+                            <div class="eb-caixa">
+                                <h5><i class="fa fa-ban"></i> Revogar a conexão</h5>
+                                <p class="eb-sub">Remove a autorização atual da conta na TecnoSpeed (ex.: autorizada na conta pessoal em vez da PJ) e gera um
+                                    link novo, no mesmo cadastro, para o titular autorizar de novo. Peça também ao titular para cancelar o compartilhamento
+                                    no app do banco.</p>
+                                <button type="button" class="btn btn-danger" id="eb-revogar"><i class="fa fa-ban"></i> Revogar conexão e gerar link novo</button>
+                                <div id="eb-revogar-link" class="eb-sub" style="margin-top:8px"></div>
+                                <hr>
+                            </div>
                             <div class="eb-caixa" id="eb-caixa" style="display:none">
                                 <h5><i class="fa fa-bank"></i> Conta da Caixa: operação</h5>
                                 <p class="eb-sub">A Caixa identifica a conta pela operação junto com o número. Sem ela, o link do Open Finance mostra
@@ -582,6 +591,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#eb-caixa').hide();
             $('#eb-caixa-operacao').val('');
             $('#eb-caixa-link').empty();
+            $('#eb-revogar-link').empty();
             $('#eb-hash-titulo').text('Corrigir hash: ' + nomeConta());
             $('#eb-hash-sub').text('');
             $('#eb-hash-modal').modal('show');
@@ -594,6 +604,24 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             corrigir(hash);
         });
         $(document).on('click', '.eb-hash-escolher', function () { corrigir($(this).attr('data-hash')); });
+        $('#eb-revogar').on('click', function () {
+            confirmar('Revogar a conexão desta conta?', 'A autorização atual da conta "' + nomeConta() + '" é removida na TecnoSpeed e o extrato para até o titular autorizar de novo pelo link novo. Fica registrado na auditoria com o seu usuário.', function () {
+                var $b = $('#eb-revogar').prop('disabled', true);
+                alertaHash('info', 'Revogando na TecnoSpeed...');
+                $('#eb-revogar-link').empty();
+                $.ajax({url: urlHash + 'revogar', type: 'POST', data: {conta: contaHash}, dataType: 'json', timeout: 200000})
+                    .done(function (r) {
+                        corrigido = true;
+                        alertaHash('warning', r.msg);
+                        if (r.link) {
+                            $('#eb-revogar-link').append(document.createTextNode('Link novo: ')).append(el('a', '', r.link).attr({href: r.link, target: '_blank', rel: 'noopener'}));
+                        }
+                        carregarHashes();
+                    })
+                    .fail(function (xhr) { alertaHash('danger', erroDe(xhr, 'Não foi possível revogar a conexão')); })
+                    .always(function () { $b.prop('disabled', false); });
+            });
+        });
         $('#eb-caixa-gravar').on('click', function () {
             var operacao = $.trim($('#eb-caixa-operacao').val()).replace(/\D/g, '');
             if (!operacao) { alertaHash('warning', 'Informe a operação da conta na Caixa.'); return; }

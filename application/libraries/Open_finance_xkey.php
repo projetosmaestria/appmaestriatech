@@ -501,6 +501,44 @@ class Open_finance_xkey {
         return array('mensagem' => $mensagem, 'link' => $link, 'ativo' => $ativo);
     }
 
+    /**
+     * Revoga a conexão do Open Finance da conta na TecnoSpeed (PUT /account/{hash}/openfinance/revoke com
+     * revokeAndDisable = false): remove o consentimento atual (ex.: autorizado na conta errada) e devolve o link novo
+     * para o titular autorizar de novo, no mesmo hash. A conta volta a esperar o consentimento.
+     */
+    public function revogar($conta, $user_id)
+    {
+        $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($conta->account_hash) . '/openfinance/revoke', $conta->cnpj_pagador,
+            array('revokeAndDisable' => false));
+        if ($r['erro'] !== '') {
+            throw new RuntimeException('A TecnoSpeed recusou a revogação: ' . $r['erro'], 502);
+        }
+        $j = is_array($r['json']) ? $r['json'] : array();
+        $link = !empty($j['openfinanceLink']) ? (string) $j['openfinanceLink'] : '';
+        $sem_link = !empty($j['openfinanceLinkUnavailableReason']) ? (string) $j['openfinanceLinkUnavailableReason'] : '';
+        $campos = array(
+            'openfinance_id' => null, 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P', 'pausa_ate' => null,
+            'protocolo_id' => null, 'protocolo_em' => null,
+            'sinc_mensagem' => 'Conexão revogada: aguardando o titular autorizar de novo pelo link novo.',
+            'alterada_em' => date('Y-m-d H:i:s'),
+        );
+        if ($user_id) {
+            $campos['alterada_por'] = (int) $user_id;
+        }
+        if ($link !== '') {
+            $campos['link_conector'] = $link;
+        }
+        $this->CI->of_contas->alterar($conta->id, $campos);
+        $this->CI->of_contas->guardar_hash(array('account_hash' => $conta->account_hash, 'conta_id' => (int) $conta->id, 'cnpj_pagador' => $conta->cnpj_pagador,
+            'banco' => $conta->banco, 'agencia' => $conta->agencia, 'conta' => $conta->conta, 'link_conector' => $link,
+            'status_tecnospeed' => 'PENDENTE', 'origem' => 'CORRECAO'));
+        $mensagem = 'Conexão revogada na TecnoSpeed (mesmo hash). ' . ($link !== '' ? 'Envie o link novo ao titular para autorizar de novo.'
+            : 'A TecnoSpeed não devolveu o link novo' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.');
+        $this->log()->registrar(array('acao' => 'Conexão revogada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
+            'documento' => $conta->cnpj_pagador, 'mensagem' => $mensagem, 'detalhe' => array('resposta' => $j)));
+        return array('mensagem' => $mensagem, 'link' => $link);
+    }
+
     // GET /account/{hash}: os dados da conta (com accountHash) ou null
     private function consultar_hash($pagador, $hash)
     {

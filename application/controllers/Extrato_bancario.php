@@ -276,6 +276,37 @@ class Extrato_bancario extends Admin_Controller {
         $this->responder_json(array('erro' => false, 'msg' => $r['mensagem'], 'link' => $r['link'], 'liberada' => $r['ativo']));
     }
 
+    /**
+     * Revoga a conexão do Open Finance da conta (POST conta) e devolve o link novo para o titular autorizar de novo
+     * (ex.: autorizou na conta pessoal em vez da PJ). Só admin e equipe.
+     */
+    public function revogar()
+    {
+        if ($this->input->method(true) !== 'POST') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão da tela.'), 405);
+            return;
+        }
+        $conta = $this->conta_da_equipe((int) $this->input->post('conta'));
+        if (!$conta) {
+            return;
+        }
+        if ($conta->situacao !== 'A') {
+            $this->responder_json(array('erro' => true, 'msg' => 'A conta está inativa: reative-a em Habilitações antes.'), 409);
+            return;
+        }
+        @set_time_limit(180);
+        $this->load->library('open_finance_xkey');
+        try {
+            $r = $this->open_finance_xkey->revogar($conta, (int) $this->session->userdata('user_id'));
+        } catch (RuntimeException $e) {
+            $this->auditar('revogar', 'Tentou revogar a conexão do Open Finance da ' . $this->descrever($conta) . ', sem sucesso: ' . $e->getMessage());
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 422);
+            return;
+        }
+        $this->auditar('revogar', 'Revogou a conexão do Open Finance da ' . $this->descrever($conta) . ': ' . $r['mensagem']);
+        $this->responder_json(array('erro' => false, 'msg' => $r['mensagem'], 'link' => $r['link']));
+    }
+
     // Registro na tela Auditoria (quem fez o quê no extrato). Falha não interrompe a operação.
     private function auditar($metodo, $texto)
     {
