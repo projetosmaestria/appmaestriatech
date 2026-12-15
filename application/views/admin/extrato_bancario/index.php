@@ -56,7 +56,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <button type="button" class="btn btn-primary" id="eb-consultar"><i class="fa fa-search"></i> Consultar</button>
                     <a href="#" class="btn btn-default" id="eb-csv"><i class="fa fa-file-excel-o"></i> Exportar</a>
                     <?php if ($pode_logs) { ?>
-                        <button type="button" class="btn btn-warning" id="eb-hash" title="Ver os hashes da conta na TecnoSpeed e corrigir o que está em uso (só a equipe da Xkey)"><i class="fa fa-wrench"></i> Corrigir hash</button>
+                        <button type="button" class="btn btn-warning" id="eb-hash" disabled title="Corrigir o hash da conta selecionada na TecnoSpeed (só a equipe da Xkey)"><i class="fa fa-wrench"></i> Corrigir hash</button>
                     <?php } ?>
                 </div>
                 <div class="box-body">
@@ -154,6 +154,18 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                                     <tbody id="eb-hash-linhas"></tbody>
                                 </table>
                             </div>
+                            <div class="eb-caixa" id="eb-caixa" style="display:none">
+                                <h5><i class="fa fa-bank"></i> Conta da Caixa: operação</h5>
+                                <p class="eb-sub">A Caixa identifica a conta pela operação junto com o número. Sem ela, o link do Open Finance mostra
+                                    "Não foi possível carregar os dados da conta". Grave a operação (ex.: 003 conta corrente de empresa, 001 pessoa física):
+                                    a TecnoSpeed atualiza o mesmo cadastro (sem criar outro hash) e gera o link novo para o titular autorizar.</p>
+                                <div class="eb-toolbar">
+                                    <input type="text" id="eb-caixa-operacao" class="form-control" style="width:140px" maxlength="4" placeholder="Operação">
+                                    <button type="button" class="btn btn-default" id="eb-caixa-gravar"><i class="fa fa-refresh"></i> Gravar operação e gerar link novo</button>
+                                </div>
+                                <div id="eb-caixa-link" class="eb-sub" style="margin-top:8px"></div>
+                                <hr>
+                            </div>
                             <div class="eb-toolbar">
                                 <input type="text" id="eb-hash-novo" class="form-control" style="flex:1 1 320px" placeholder="Ou cole o hash certo (accountHash da TecnoSpeed)">
                                 <button type="button" class="btn btn-default" id="eb-hash-usar"><i class="fa fa-check"></i> Usar este hash</button>
@@ -210,6 +222,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .eb-combo-lista li { padding: 6px 12px; cursor: pointer; }
     .eb-combo-lista li:hover, .eb-combo-lista li.is-ativo { background: #3c8dbc; color: #fff; }
     .eb-combo-lista li.is-vazio { color: #999; cursor: default; background: none; }
+    .eb-caixa h5 { font-weight: 600; margin-top: 0; }
+    .swal2-container { z-index: 20000 !important; }
     .eb-abas { display: flex; gap: 4px; margin-bottom: 15px; border-bottom: 1px solid #d2d6de; }
     .eb-abas a { padding: 8px 16px; color: #555; border-bottom: 3px solid transparent; margin-bottom: -1px; font-weight: 600; }
     .eb-abas a:hover { color: #3c8dbc; }
@@ -260,6 +274,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         }
 
         function consultar() {
+            $('#eb-hash').prop('disabled', !conta());
             if (!conta()) { return; }
             mostrarConta();
             var $tbody = $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 5).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...')));
@@ -302,6 +317,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         var comFiltro = $('#eb-unidade-combo').length > 0;
         var unidadeEscolhida = null;
         function semDados(texto) {
+            $('#eb-hash').prop('disabled', true);
             $('#eb-info').text('');
             $('#eb-saldo, #eb-entradas, #eb-saidas, #eb-resultado').text('–').attr('class', '');
             $('#eb-saldo-em').text('');
@@ -396,6 +412,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 </script>
 
 <?php if ($pode_logs) { ?>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script type="text/javascript">
     // Aba Logs (só admin e equipe da Xkey): API do token, chamadas à TecnoSpeed e rotina. Texto só por .text().
     // Espera o load: o jQuery é carregado no fim da página.
@@ -497,7 +515,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $.ajax({url: urlHash + 'hashes', data: {conta: contaHash}, dataType: 'json'})
                 .done(function (r) {
                     $t.empty();
-                    $('#eb-hash-sub').text('Conta ' + r.conta.id + ' · titular ' + r.conta.titular + ' · ' + r.conta.situacao + (r.conta.mensagem ? ' · ' + r.conta.mensagem : ''));
+                    $('#eb-hash-titulo').text('Corrigir hash: ' + r.conta.nome);
+                    $('#eb-hash-sub').text(r.conta.situacao + (r.conta.mensagem ? ' · ' + r.conta.mensagem : ''));
+                    $('#eb-caixa').toggle(!!r.conta.caixa);
                     if (!r.tabela) { alertaHash('warning', 'A tabela de hashes ainda não foi criada neste servidor (sql/2026-12-15_open_finance_hashes.sql): a correção funciona, mas a lista fica vazia.'); }
                     if (!r.hashes.length) {
                         $t.append(el('tr').append(el('td', 'eb-vazio', 'Hash em uso: ' + r.conta.hash + '. Nenhum outro conhecido: use "Procurar na TecnoSpeed".').attr('colspan', 5)));
@@ -523,7 +543,25 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 })
                 .fail(function (xhr) { $t.empty(); alertaHash('danger', erroDe(xhr, 'Não foi possível carregar os hashes')); });
         }
+        // Confirmação antes de mexer na conta (Swal; sem ele, o confirm do navegador)
+        function confirmar(titulo, texto, acao) {
+            if (window.Swal) {
+                Swal.fire({title: titulo, text: texto, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sim, confirmar',
+                    cancelButtonText: 'Cancelar', confirmButtonColor: '#f39c12', reverseButtons: true, focusCancel: true})
+                    .then(function (r) { if (r.isConfirmed) { acao(); } });
+            } else if (window.confirm(titulo + '\n\n' + texto)) {
+                acao();
+            }
+        }
+        function nomeConta() {
+            return $('#eb-conta option:selected').text();
+        }
         function corrigir(hash) {
+            confirmar('Corrigir o hash desta conta?',
+                (hash ? 'A conta "' + nomeConta() + '" passa a usar o hash ' + hash + '.' : 'Procurar na TecnoSpeed o cadastro com a conexão ativa da conta "' + nomeConta() + '" e passar a usá-lo.')
+                + ' A alteração fica registrada na auditoria com o seu usuário.', function () { executarCorrecao(hash); });
+        }
+        function executarCorrecao(hash) {
             var $b = $('#eb-hash-procurar, #eb-hash-usar, .eb-hash-escolher').prop('disabled', true);
             alertaHash('info', 'Consultando a TecnoSpeed...');
             $.ajax({url: urlHash + 'corrigir_hash', type: 'POST', data: {conta: contaHash, hash: hash || ''}, dataType: 'json', timeout: 200000})
@@ -539,7 +577,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $('#eb-hash').on('click', function () {
             contaHash = $('#eb-conta').val();
             if (!contaHash) { return; }
+            corrigido = false;
             alertaHash();
+            $('#eb-caixa').hide();
+            $('#eb-caixa-operacao').val('');
+            $('#eb-caixa-link').empty();
+            $('#eb-hash-titulo').text('Corrigir hash: ' + nomeConta());
             $('#eb-hash-sub').text('');
             $('#eb-hash-modal').modal('show');
             carregarHashes();
@@ -551,6 +594,26 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             corrigir(hash);
         });
         $(document).on('click', '.eb-hash-escolher', function () { corrigir($(this).attr('data-hash')); });
+        $('#eb-caixa-gravar').on('click', function () {
+            var operacao = $.trim($('#eb-caixa-operacao').val()).replace(/\D/g, '');
+            if (!operacao) { alertaHash('warning', 'Informe a operação da conta na Caixa.'); return; }
+            confirmar('Gravar a operação ' + operacao + '?', 'A operação vai para o cadastro da conta "' + nomeConta() + '" na TecnoSpeed e um link novo é gerado para o titular autorizar no banco. Fica registrado na auditoria com o seu usuário.', function () {
+                var $b = $('#eb-caixa-gravar').prop('disabled', true);
+                alertaHash('info', 'Gravando na TecnoSpeed...');
+                $('#eb-caixa-link').empty();
+                $.ajax({url: urlHash + 'operacao_caixa', type: 'POST', data: {conta: contaHash, operacao: operacao}, dataType: 'json', timeout: 200000})
+                    .done(function (r) {
+                        corrigido = true;
+                        alertaHash(r.liberada ? 'success' : 'warning', r.msg);
+                        if (r.link) {
+                            $('#eb-caixa-link').append(document.createTextNode('Link novo: ')).append(el('a', '', r.link).attr({href: r.link, target: '_blank', rel: 'noopener'}));
+                        }
+                        carregarHashes();
+                    })
+                    .fail(function (xhr) { alertaHash('danger', erroDe(xhr, 'Não foi possível gravar a operação')); })
+                    .always(function () { $b.prop('disabled', false); });
+            });
+        });
         // Ao fechar depois de corrigir, recarrega a tela para a situação da conta aparecer atualizada
         $('#eb-hash-modal').on('hidden.bs.modal', function () {
             if (corrigido) { window.location.reload(); }

@@ -28,6 +28,8 @@ $config['auditoria'] = array(
         // Cópia do cartão do kanban por usuário: refeita a cada gravação do chamado (o cartão em si é kanban_tarefa).
         'kanban_tarefa_user',
         'log_controle', '_log', 'open_finance_transacoes',
+        // Log técnico do Open Finance e hashes vistos na TecnoSpeed (a troca do hash aparece em open_finance_contas)
+        'open_finance_logs', 'open_finance_contas_hashes',
     ),
     // Mensagens: conversa privada (só os participantes podem ler) e muitas gravações de leitura/digitando.
     'ignorar_prefixos' => array('mensagem'),

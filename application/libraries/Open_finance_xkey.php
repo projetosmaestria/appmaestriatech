@@ -454,6 +454,53 @@ class Open_finance_xkey {
         return array('conta' => $this->CI->of_contas->por_id($conta->id), 'ativo' => $achado['ativo'], 'trocado' => $troca, 'mensagem' => $mensagem);
     }
 
+    /**
+     * Caixa (banco 104): grava a operação da conta (accountType na TecnoSpeed, PUT /account/{hash}; a TecnoSpeed
+     * atualiza um campo por vez) no mesmo hash e busca o link do conector de novo. A conta volta a esperar o
+     * consentimento do titular com esse link. Lança RuntimeException (código HTTP).
+     */
+    public function gravar_operacao_caixa($conta, $operacao, $user_id)
+    {
+        if (ltrim(preg_replace('/\D/', '', (string) $conta->banco), '0') !== '104') {
+            throw new RuntimeException('A operação da conta é só para a Caixa (banco 104).', 422);
+        }
+        $operacao = preg_replace('/\D/', '', (string) $operacao);
+        if ($operacao === '' || strlen($operacao) > 4) {
+            throw new RuntimeException('Informe a operação da conta na Caixa (até 4 dígitos, ex.: 003 para conta corrente de empresa, 001 para pessoa física).', 422);
+        }
+        $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($conta->account_hash), $conta->cnpj_pagador, array('accountType' => $operacao));
+        if ($r['erro'] !== '') {
+            throw new RuntimeException('A TecnoSpeed recusou a operação da conta: ' . $r['erro'], 502);
+        }
+        $acc = $this->consultar_hash($conta->cnpj_pagador, $conta->account_hash);
+        $link = $acc ? $this->link_da_conta($acc) : '';
+        $ativo = $acc ? $this->conexao_ativa($acc) : false;
+        $campos = array(
+            'situacao_banco' => $ativo ? 'LIBERADO' : 'AGUARDANDO_CONSENTIMENTO',
+            'openfinance_id' => $ativo && $this->id_da_conta($acc) !== '' ? $this->id_da_conta($acc) : null,
+            'sinc_situacao' => 'P', 'pausa_ate' => null,
+            'sinc_mensagem' => 'Operação ' . $operacao . ' gravada na conta Caixa: ' . ($ativo ? 'conexão ativa.' : 'aguardando o titular dar o consentimento pelo link novo.'),
+            'alterada_em' => date('Y-m-d H:i:s'),
+        );
+        if ($user_id) {
+            $campos['alterada_por'] = (int) $user_id;
+        }
+        if ($link !== '') {
+            $campos['link_conector'] = $link;
+        }
+        $this->CI->of_contas->alterar($conta->id, $campos);
+        if ($acc) {
+            $this->CI->of_contas->guardar_hash(array('account_hash' => $conta->account_hash, 'conta_id' => (int) $conta->id, 'cnpj_pagador' => $conta->cnpj_pagador,
+                'banco' => $conta->banco, 'agencia' => $conta->agencia, 'conta' => $conta->conta, 'openfinance_id' => $this->id_da_conta($acc),
+                'link_conector' => $link, 'status_tecnospeed' => $this->status_da_conta($acc), 'origem' => 'CORRECAO'));
+        }
+        $mensagem = 'Operação ' . $operacao . ' gravada na TecnoSpeed (mesmo hash). '
+            . ($ativo ? 'A conexão já está ativa.' : ($link !== '' ? 'Envie o link novo ao titular para autorizar no banco.' : 'A TecnoSpeed não devolveu o link agora: a rotina confere a conta a cada 30 minutos.'));
+        $this->log()->registrar(array('acao' => 'Operação da conta Caixa', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
+            'documento' => $conta->cnpj_pagador, 'mensagem' => $mensagem, 'detalhe' => array('operacao' => $operacao, 'conta_tecnospeed' => $acc)));
+        return array('mensagem' => $mensagem, 'link' => $link, 'ativo' => $ativo);
+    }
+
     // GET /account/{hash}: os dados da conta (com accountHash) ou null
     private function consultar_hash($pagador, $hash)
     {

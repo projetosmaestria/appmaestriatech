@@ -184,3 +184,11 @@ Todo accountHash que a TecnoSpeed devolveu ou que foi encontrado para uma conta 
 - **Correção pela equipe**: Open Finance > Extrato bancário > **Corrigir hash** (só admin e equipe da Xkey): lista os
   hashes conhecidos, "Procurar na TecnoSpeed e corrigir" ou "Usar este hash" (conferido na TecnoSpeed: precisa ser da
   mesma conta bancária do titular e não estar em outra conta). Cada correção fica na aba Logs ("Hash corrigido").
+
+## Caixa: operação da conta
+
+A Caixa (banco 104) identifica a conta pela operação junto com o número (`accountType` na TecnoSpeed). Sem ela, o link
+do conector mostra "Não foi possível carregar os dados da conta". A equipe corrige em Extrato bancário > Corrigir hash >
+"Gravar operação e gerar link novo": `PUT /account/{hash}` com o `accountType` (mesmo hash, sem outro cadastro) e o link
+novo do conector para o titular autorizar. Toda ação da tela do extrato (abrir, consultar, exportar, log, hashes,
+correção e operação) fica na Auditoria com o usuário; as correções pedem confirmação.

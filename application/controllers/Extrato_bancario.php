@@ -39,6 +39,7 @@ class Extrato_bancario extends Admin_Controller {
                 'unidade_id' => (int) $c->unidade_id,
                 'unidade' => trim((string) ($c->unidade ?: $c->razao_social)),
                 'nome' => trim((string) $c->apelido) !== '' ? $c->apelido : 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
+                'banco' => ltrim(preg_replace('/\D/', '', (string) $c->banco), '0'),
                 'detalhe' => 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta . ' · ' . trim((string) ($c->unidade ?: $c->razao_social)),
                 'liberada' => $c->situacao_banco === 'LIBERADO',
                 'situacao' => $this->open_finance_xkey->rotulo_situacao($c->situacao_banco),
@@ -62,6 +63,7 @@ class Extrato_bancario extends Admin_Controller {
         }
         asort($unidades);
         $this->data['unidades'] = $unidades;
+        $this->auditar('index', 'Abriu o Open Finance (extrato bancário): ' . count($contas) . ' conta(s) disponível(is).');
         $this->template->admin_render('admin/extrato_bancario/index', $this->data);
     }
 
@@ -72,7 +74,8 @@ class Extrato_bancario extends Admin_Controller {
         if ($r === null) {
             return;
         }
-        list(, $inicio, $fim, $linhas) = $r;
+        list($conta, $inicio, $fim, $linhas) = $r;
+        $this->auditar('dados', 'Consultou o extrato da ' . $this->descrever($conta) . ' de ' . date('d/m/Y', strtotime($inicio)) . ' a ' . date('d/m/Y', strtotime($fim)) . ' (' . count($linhas) . ' lançamento(s)).');
         $entradas = 0;
         $saidas = 0;
         $transacoes = array();
@@ -106,6 +109,7 @@ class Extrato_bancario extends Admin_Controller {
             return;
         }
         list($conta, $inicio, $fim, $linhas) = $r;
+        $this->auditar('csv', 'Exportou o extrato da ' . $this->descrever($conta) . ' de ' . date('d/m/Y', strtotime($inicio)) . ' a ' . date('d/m/Y', strtotime($fim)) . ' (' . count($linhas) . ' lançamento(s)).');
         $nome = 'extrato_' . $conta->banco . '_' . preg_replace('/\D/', '', $conta->conta) . '_' . $inicio . '_' . $fim . '.csv';
         $saida = fopen('php://temp', 'r+');
         fwrite($saida, "\xEF\xBB\xBF");
@@ -143,6 +147,7 @@ class Extrato_bancario extends Admin_Controller {
                 return;
             }
             $detalhe = json_decode((string) $l->detalhe, true);
+            $this->auditar('logs', 'Abriu o registro #' . (int) $l->id . ' do log do Open Finance (' . $l->origem . ' ' . $l->acao . ').');
             $this->responder_json(array('erro' => false, 'log' => $this->log_json($l) + array(
                 'detalhe' => $detalhe !== null ? json_encode($detalhe, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : (string) $l->detalhe,
             )));
@@ -161,6 +166,11 @@ class Extrato_bancario extends Admin_Controller {
             'conta_id' => (int) $this->input->get('conta_id'),
         );
         $inicio = max(0, (int) $this->input->get('inicio'));
+        if ($inicio === 0) {
+            $this->auditar('logs', 'Consultou o log do Open Finance (' . ($filtros['data_de'] ?: 'início') . ' a ' . ($filtros['data_ate'] ?: 'hoje')
+                . ($filtros['origem'] ? ', origem ' . $filtros['origem'] : '') . ($filtros['so_erros'] ? ', só erros' : '')
+                . ($filtros['busca'] !== '' ? ', busca "' . $filtros['busca'] . '"' : '') . ').');
+        }
         $linhas = array();
         foreach ($this->open_finance_log->listar($filtros, $inicio, self::POR_PAGINA_LOGS) as $l) {
             $linhas[] = $this->log_json($l);
@@ -177,6 +187,7 @@ class Extrato_bancario extends Admin_Controller {
         if (!$conta) {
             return;
         }
+        $this->auditar('hashes', 'Abriu a correção do hash da ' . $this->descrever($conta) . '.');
         $lista = array();
         foreach ($this->of_contas->hashes_da_conta($conta) as $h) {
             $lista[] = array(
@@ -193,7 +204,8 @@ class Extrato_bancario extends Admin_Controller {
             );
         }
         $this->responder_json(array('erro' => false, 'tabela' => $this->of_contas->hashes_existe(), 'conta' => array(
-            'id' => (int) $conta->id, 'hash' => (string) $conta->account_hash, 'situacao' => $this->rotulo($conta->situacao_banco),
+            'id' => (int) $conta->id, 'hash' => (string) $conta->account_hash, 'nome' => $this->descrever($conta),
+            'caixa' => ltrim(preg_replace('/\D/', '', (string) $conta->banco), '0') === '104', 'situacao' => $this->rotulo($conta->situacao_banco),
             'liberada' => $conta->situacao_banco === 'LIBERADO', 'mensagem' => (string) $conta->sinc_mensagem,
             'titular' => $this->formatar_documento($conta->cnpj_pagador)), 'hashes' => $lista));
     }
@@ -219,13 +231,66 @@ class Extrato_bancario extends Admin_Controller {
         }
         @set_time_limit(180);
         $this->load->library('open_finance_xkey');
+        $hash = trim((string) $this->input->post('hash'));
+        $como = $hash !== '' ? 'com o hash ' . $hash : 'procurando na TecnoSpeed';
         try {
-            $r = $this->open_finance_xkey->corrigir($conta, (string) $this->input->post('hash'), (int) $this->session->userdata('user_id'));
+            $r = $this->open_finance_xkey->corrigir($conta, $hash, (int) $this->session->userdata('user_id'));
         } catch (RuntimeException $e) {
+            $this->auditar('corrigir_hash', 'Tentou corrigir o hash da ' . $this->descrever($conta) . ' (' . $como . '), sem sucesso: ' . $e->getMessage());
             $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 422);
             return;
         }
+        $this->auditar('corrigir_hash', 'Corrigiu o hash da ' . $this->descrever($conta) . ' (' . $como . '): ' . $r['mensagem']);
         $this->responder_json(array('erro' => false, 'msg' => $r['mensagem'], 'liberada' => $r['ativo']));
+    }
+
+    /**
+     * Caixa: grava a operação da conta na TecnoSpeed (mesmo hash) e busca o link novo do conector (POST conta,
+     * operacao). Só admin e equipe.
+     */
+    public function operacao_caixa()
+    {
+        if ($this->input->method(true) !== 'POST') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão da tela.'), 405);
+            return;
+        }
+        $conta = $this->conta_da_equipe((int) $this->input->post('conta'));
+        if (!$conta) {
+            return;
+        }
+        if ($conta->situacao !== 'A') {
+            $this->responder_json(array('erro' => true, 'msg' => 'A conta está inativa: reative-a em Habilitações antes.'), 409);
+            return;
+        }
+        $operacao = (string) $this->input->post('operacao');
+        @set_time_limit(180);
+        $this->load->library('open_finance_xkey');
+        try {
+            $r = $this->open_finance_xkey->gravar_operacao_caixa($conta, $operacao, (int) $this->session->userdata('user_id'));
+        } catch (RuntimeException $e) {
+            $this->auditar('operacao_caixa', 'Tentou gravar a operação ' . $operacao . ' na ' . $this->descrever($conta) . ', sem sucesso: ' . $e->getMessage());
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 422);
+            return;
+        }
+        $this->auditar('operacao_caixa', 'Gravou a operação ' . preg_replace('/\D/', '', $operacao) . ' na ' . $this->descrever($conta) . ': ' . $r['mensagem']);
+        $this->responder_json(array('erro' => false, 'msg' => $r['mensagem'], 'link' => $r['link'], 'liberada' => $r['ativo']));
+    }
+
+    // Registro na tela Auditoria (quem fez o quê no extrato). Falha não interrompe a operação.
+    private function auditar($metodo, $texto)
+    {
+        try {
+            $this->load->model('auditorias_model');
+            $this->auditorias_model->create('extrato_bancario', $metodo, mb_substr($texto, 0, 60000, 'UTF-8'));
+        } catch (Exception $e) {
+            log_message('error', 'Extrato bancário: auditoria não gravada (' . $e->getMessage() . ').');
+        }
+    }
+
+    private function descrever($conta)
+    {
+        return 'conta ' . (int) $conta->id . ' (' . (trim((string) $conta->apelido) !== '' ? $conta->apelido . ' · ' : '')
+            . 'banco ' . $conta->banco . ' ag. ' . $conta->agencia . ' conta ' . $conta->conta . ', titular ' . $this->formatar_documento($conta->cnpj_pagador) . ')';
     }
 
     /* ------------------------------------------------------------------ */
