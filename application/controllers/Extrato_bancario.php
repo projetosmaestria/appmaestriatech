@@ -53,6 +53,15 @@ class Extrato_bancario extends Admin_Controller {
         $this->data['message'] = $this->session->flashdata('message');
         $this->data['contas'] = $contas;
         $this->data['pode_logs'] = $this->ve_todas();
+        // Filtro por unidade: todas as unidades que o usuário acessa (com a licença vigente), mesmo as ainda sem conta
+        $unidades = $this->of_contas->unidades_do_extrato((int) $this->session->userdata('user_id'), $this->ve_todas());
+        foreach ($contas as $c) {
+            if (!isset($unidades[$c['unidade_id']])) {
+                $unidades[$c['unidade_id']] = $c['unidade'] !== '' ? $c['unidade'] : 'Unidade ' . $c['unidade_id'];
+            }
+        }
+        asort($unidades);
+        $this->data['unidades'] = $unidades;
         $this->template->admin_render('admin/extrato_bancario/index', $this->data);
     }
 

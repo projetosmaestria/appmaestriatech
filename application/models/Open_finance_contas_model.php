@@ -82,6 +82,34 @@ class Open_finance_contas_model extends CI_Model {
         return $grupos;
     }
 
+    /**
+     * Unidades que o usuário acessa no extrato: as que têm a licença do Open Finance vigente (quantidade no módulo) e,
+     * para quem não é da equipe, só as vinculadas a ele (user_unidade). array(id => nome), em ordem de nome.
+     */
+    public function unidades_do_extrato($user_id, $todas = false)
+    {
+        $minhas = null;
+        if (!$todas) {
+            $minhas = array();
+            foreach ($this->db->select('unidade_id')->get_where('user_unidade', array('user_id' => (int) $user_id))->result() as $l) {
+                $minhas[(int) $l->unidade_id] = true;
+            }
+        }
+        $unidades = array();
+        foreach ($this->licencas() as $g) {
+            if ($g['limite'] <= 0) {
+                continue;
+            }
+            foreach ($g['unidades'] as $u) {
+                if ($minhas === null || isset($minhas[$u['id']])) {
+                    $unidades[$u['id']] = $u['nome'] !== '' ? $u['nome'] : 'Unidade ' . $u['id'];
+                }
+            }
+        }
+        asort($unidades);
+        return $unidades;
+    }
+
     public function licenca($grupo)
     {
         $todas = $this->licencas();

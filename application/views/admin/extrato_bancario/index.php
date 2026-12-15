@@ -2,12 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 // Extrato bancário (chamado 52445): extrato das contas do cliente no Open Finance, trazido pela rotina automática do
 // Xkey Chamados. Dados por AJAX (dados), no DOM só por .text().
-// Usuário com contas de mais de uma unidade: filtro por unidade antes da conta.
-$unidades = array();
-foreach ($contas as $c) {
-    $unidades[$c['unidade_id']] = $c['unidade'] !== '' ? $c['unidade'] : 'Unidade ' . $c['unidade_id'];
-}
-asort($unidades);
+// Usuário com acesso a mais de uma unidade: filtro por unidade antes da conta ($unidades vem do controller).
 ?>
 <div class="content-wrapper">
     <section class="content-header">
@@ -218,6 +213,7 @@ asort($unidades);
         }
 
         function consultar() {
+            if (!conta()) { return; }
             mostrarConta();
             var $tbody = $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 5).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...')));
             $.ajax({url: urlBase + 'dados', data: parametros(), dataType: 'json'})
@@ -261,11 +257,21 @@ asort($unidades);
                     $conta.append(el('option', '', c.nome).attr('value', c.id));
                 }
             });
+            if (!$conta.children().length) {
+                // Unidade sem conta no Open Finance
+                $('#eb-info').text('');
+                $('#eb-saldo, #eb-entradas, #eb-saidas, #eb-resultado').text('–');
+                $('#eb-saldo-em').text('');
+                $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio', 'Nenhuma conta desta unidade no Open Finance. A conta é configurada pela Xkey, dentro da quantidade contratada.').attr('colspan', 5)));
+                alerta();
+                return;
+            }
             consultar();
         });
         $('#eb-consultar').on('click', consultar);
         $('#eb-csv').on('click', function (e) {
             e.preventDefault();
+            if (!conta()) { return; }
             window.location = urlBase + 'csv?' + $.param(parametros());
         });
         consultar();
