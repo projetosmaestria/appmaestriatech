@@ -170,3 +170,17 @@ Nunca grava o token nem as credenciais da TecnoSpeed. A rotina apaga os registro
 
 O que acontece na página do conector (o link que o titular abre, da TecnoSpeed com a Pluggy) não passa pelo Xkey
 Chamados: o log mostra o que a TecnoSpeed informar depois na conta (consulta da rotina a cada 30 minutos).
+
+## Hashes de cada conta e correção
+
+Todo accountHash que a TecnoSpeed devolveu ou que foi encontrado para uma conta fica em `open_finance_contas_hashes`
+(`sql/2026-12-15_open_finance_hashes.sql`), com o link, o openfinanceId e a situação da conexão. Como no ERP
+(`services/financeiro/open_finance_vinculo.js` da API):
+
+- **Cadastro novo**: antes do `POST /account`, procura a mesma conta bancária do titular na TecnoSpeed e aproveita o
+  cadastro com a conexão ativa ou, sem ela, o que ainda espera o consentimento com link. Só cadastra quando não há nada.
+- **Cadastro repetido pela API** de conta ainda não liberada: confere (no máximo a cada 30 minutos) se outro cadastro tem
+  a conexão ativa e troca o hash; a conta passa a liberada e o extrato vem no próximo horário automático.
+- **Correção pela equipe**: Open Finance > Extrato bancário > **Corrigir hash** (só admin e equipe da Xkey): lista os
+  hashes conhecidos, "Procurar na TecnoSpeed e corrigir" ou "Usar este hash" (conferido na TecnoSpeed: precisa ser da
+  mesma conta bancária do titular e não estar em outra conta). Cada correção fica na aba Logs ("Hash corrigido").

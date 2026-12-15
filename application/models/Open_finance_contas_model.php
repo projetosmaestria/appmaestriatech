@@ -197,6 +197,76 @@ class Open_finance_contas_model extends CI_Model {
         return ltrim(preg_replace('/\D/', '', $partes[0]), '0');
     }
 
+    /* ---------------------------------------------------------------------
+     * Hashes de cada conta (open_finance_contas_hashes: sql/2026-12-15_open_finance_hashes.sql)
+     * ------------------------------------------------------------------- */
+
+    const TABELA_HASHES = 'open_finance_contas_hashes';
+
+    public function hashes_existe()
+    {
+        static $existe = null;
+        if ($existe === null) {
+            $existe = $this->db->table_exists(self::TABELA_HASHES);
+        }
+        return $existe;
+    }
+
+    /**
+     * Guarda (ou atualiza) um hash: account_hash, cnpj_pagador, banco, agencia, conta e, se vierem, conta_id,
+     * openfinance_id, link_conector, status_tecnospeed, origem. Sem a tabela, não faz nada.
+     */
+    public function guardar_hash($d)
+    {
+        if (!$this->hashes_existe() || trim((string) $d['account_hash']) === '') {
+            return;
+        }
+        $agora = date('Y-m-d H:i:s');
+        $atual = $this->db->get_where(self::TABELA_HASHES, array('account_hash' => (string) $d['account_hash']), 1)->row();
+        $campos = array();
+        foreach (array('conta_id', 'openfinance_id', 'link_conector', 'status_tecnospeed') as $k) {
+            if (isset($d[$k]) && $d[$k] !== '' && $d[$k] !== null) {
+                $campos[$k] = $d[$k];
+            }
+        }
+        $campos['conferido_em'] = $agora;
+        if ($atual) {
+            $this->db->where('id', $atual->id)->update(self::TABELA_HASHES, $campos);
+            return;
+        }
+        $this->db->insert(self::TABELA_HASHES, $campos + array(
+            'account_hash' => (string) $d['account_hash'], 'cnpj_pagador' => (string) $d['cnpj_pagador'], 'banco' => (string) $d['banco'],
+            'agencia' => (string) $d['agencia'], 'conta' => (string) $d['conta'], 'origem' => isset($d['origem']) ? $d['origem'] : 'CADASTRO',
+            'atual' => 'N', 'criado_em' => $agora,
+        ));
+    }
+
+    /** O hash passa a ser o atual da conta (os outros hashes da conta deixam de ser). */
+    public function marcar_hash_atual($conta_id, $hash)
+    {
+        if (!$this->hashes_existe()) {
+            return;
+        }
+        $this->db->where('conta_id', (int) $conta_id)->update(self::TABELA_HASHES, array('atual' => 'N'));
+        $this->db->where('account_hash', (string) $hash)->update(self::TABELA_HASHES, array('atual' => 'S', 'conta_id' => (int) $conta_id));
+    }
+
+    /** Hashes conhecidos da conta: os ligados a ela e os da mesma conta bancária do titular. Atual primeiro. */
+    public function hashes_da_conta($conta)
+    {
+        if (!$this->hashes_existe()) {
+            return array();
+        }
+        $lista = $this->db->query("SELECT * FROM " . self::TABELA_HASHES . " WHERE conta_id = ? OR (cnpj_pagador = ? AND banco = ?)
+            ORDER BY atual DESC, id DESC", array((int) $conta->id, (string) $conta->cnpj_pagador, (string) $conta->banco))->result();
+        $ag = self::numero_base($conta->agencia);
+        $cc = self::numero_base($conta->conta);
+        return array_values(array_filter($lista, function ($h) use ($conta, $ag, $cc) {
+            return (int) $h->conta_id === (int) $conta->id
+                || (self::numero_base($h->conta) === $cc && (self::numero_base($h->agencia) === $ag || strpos(self::numero_base($h->agencia), $ag) === 0));
+        }));
+    }
+
     public function por_hash($hash)
     {
         return $this->db->get_where(self::TABELA, array('account_hash' => (string) $hash), 1)->row();

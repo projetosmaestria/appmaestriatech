@@ -99,6 +99,9 @@ class Open_finance_api extends CI_Controller {
             $this->erro(409, 'Esta conta já está cadastrada no Open Finance com o token de outra unidade.');
             return;
         }
+        // Cadastro repetido de conta ainda não liberada: confere na TecnoSpeed (no máximo a cada 30 minutos) se outro
+        // cadastro da mesma conta já tem a conexão ativa e corrige o hash (passa a liberada)
+        $conta = $this->open_finance_xkey->conferir_existente($conta);
         if ($conta->situacao !== 'A') {
             $this->erro(409, 'Esta conta está inativa no Xkey Chamados: peça à Xkey para reativá-la.', array('conta' => $this->conta_json($conta)));
             return;

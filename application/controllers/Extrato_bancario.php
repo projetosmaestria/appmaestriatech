@@ -170,7 +170,86 @@ class Extrato_bancario extends Admin_Controller {
             'proximo' => $inicio + count($linhas) < $total ? $inicio + count($linhas) : null));
     }
 
+    /** Hashes conhecidos da conta (GET conta). Só admin e equipe. */
+    public function hashes()
+    {
+        $conta = $this->conta_da_equipe((int) $this->input->get('conta'));
+        if (!$conta) {
+            return;
+        }
+        $lista = array();
+        foreach ($this->of_contas->hashes_da_conta($conta) as $h) {
+            $lista[] = array(
+                'hash' => (string) $h->account_hash,
+                'atual' => $h->account_hash === $conta->account_hash,
+                'status' => (string) $h->status_tecnospeed,
+                'openfinance_id' => (string) $h->openfinance_id,
+                'link' => (string) $h->link_conector,
+                'origem' => (string) $h->origem,
+                'agencia' => (string) $h->agencia,
+                'conta' => (string) $h->conta,
+                'criado_em' => $this->data_hora($h->criado_em),
+                'conferido_em' => $this->data_hora($h->conferido_em),
+            );
+        }
+        $this->responder_json(array('erro' => false, 'tabela' => $this->of_contas->hashes_existe(), 'conta' => array(
+            'id' => (int) $conta->id, 'hash' => (string) $conta->account_hash, 'situacao' => $this->rotulo($conta->situacao_banco),
+            'liberada' => $conta->situacao_banco === 'LIBERADO', 'mensagem' => (string) $conta->sinc_mensagem,
+            'titular' => $this->formatar_documento($conta->cnpj_pagador)), 'hashes' => $lista));
+    }
+
+    /**
+     * Corrige o hash da conta (POST conta, hash opcional). Sem hash: procura na TecnoSpeed o cadastro com a conexão ativa
+     * (ou o link pendente) da mesma conta bancária; com hash: usa esse, conferido na TecnoSpeed. Conexão ativa = a conta
+     * passa a liberada. Só admin e equipe; uma consulta à TecnoSpeed por clique.
+     */
+    public function corrigir_hash()
+    {
+        if ($this->input->method(true) !== 'POST') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão Corrigir hash.'), 405);
+            return;
+        }
+        $conta = $this->conta_da_equipe((int) $this->input->post('conta'));
+        if (!$conta) {
+            return;
+        }
+        if ($conta->situacao !== 'A') {
+            $this->responder_json(array('erro' => true, 'msg' => 'A conta está inativa: reative-a em Habilitações antes de corrigir o hash.'), 409);
+            return;
+        }
+        @set_time_limit(180);
+        $this->load->library('open_finance_xkey');
+        try {
+            $r = $this->open_finance_xkey->corrigir($conta, (string) $this->input->post('hash'), (int) $this->session->userdata('user_id'));
+        } catch (RuntimeException $e) {
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 422);
+            return;
+        }
+        $this->responder_json(array('erro' => false, 'msg' => $r['mensagem'], 'liberada' => $r['ativo']));
+    }
+
     /* ------------------------------------------------------------------ */
+
+    // Conta para as ações da equipe (hashes). null = já respondeu o erro.
+    private function conta_da_equipe($id)
+    {
+        if (!$this->pode() || !$this->ve_todas()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'A correção do hash é só para a equipe da Xkey.'), 403);
+            return null;
+        }
+        $conta = $this->of_contas->por_id($id);
+        if (!$conta) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Conta não encontrada.'), 404);
+            return null;
+        }
+        return $conta;
+    }
+
+    private function rotulo($situacao)
+    {
+        $this->load->library('open_finance_xkey');
+        return $this->open_finance_xkey->rotulo_situacao($situacao);
+    }
 
     private function ve_todas()
     {

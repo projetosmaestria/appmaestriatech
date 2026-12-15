@@ -176,9 +176,11 @@ class Open_finance_xkey {
             }
 
             // A conta já existe na TecnoSpeed para este titular (cadastro anterior, do ERP ou de uma chamada que caiu no
-            // meio): aproveita o accountHash dela em vez de criar outro.
-            $na_tecnospeed = $this->conta_na_tecnospeed($pagador, $banco, $agencia, $conta);
-            if ($na_tecnospeed) {
+            // meio): aproveita o cadastro com a conexão ativa ou, sem ela, o que ainda espera o consentimento (com link),
+            // em vez de criar outro hash (como o ERP, open_finance_vinculo.js).
+            $achado = $this->procurar($pagador, $banco, $agencia, $conta, null, null);
+            if ($achado) {
+                $na_tecnospeed = $achado['conta'];
                 $hash = trim((string) $na_tecnospeed['accountHash']);
                 $aqui = $this->CI->of_contas->por_hash($hash);
                 if ($aqui) {
@@ -190,9 +192,12 @@ class Open_finance_xkey {
                     'banco' => $banco, 'agencia' => $agencia_tela, 'conta' => $conta_tela, 'account_hash' => $hash,
                     'openfinance_id' => !empty($na_tecnospeed['openfinanceId']) ? (string) $na_tecnospeed['openfinanceId'] : null,
                     'link_conector' => !empty($na_tecnospeed['openfinanceLink']) ? (string) $na_tecnospeed['openfinanceLink'] : null,
-                    'situacao' => 'A', 'situacao_banco' => !empty($na_tecnospeed['openfinanceId']) ? 'LIBERADO' : 'AGUARDANDO_CONSENTIMENTO',
+                    'situacao' => 'A', 'situacao_banco' => $achado['ativo'] ? 'LIBERADO' : 'AGUARDANDO_CONSENTIMENTO',
                     'criada_por' => (int) $user_id ?: null,
                 ));
+                if ($nova) {
+                    $this->CI->of_contas->marcar_hash_atual($nova->id, $hash);
+                }
                 $this->log()->registrar(array('acao' => 'Conta já existente na TecnoSpeed', 'conta_id' => $nova ? (int) $nova->id : null,
                     'mensagem' => 'Conta ' . $banco . ' ' . $agencia_tela . ' ' . $conta_tela . ' já estava na TecnoSpeed para este titular: aproveitado o accountHash existente, sem cadastrar outro.',
                     'detalhe' => array('conta_tecnospeed' => $na_tecnospeed)));
@@ -219,6 +224,10 @@ class Open_finance_xkey {
             if ($hash === '') {
                 throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.', 502);
             }
+            $this->CI->of_contas->guardar_hash(array('account_hash' => $hash, 'cnpj_pagador' => $pagador, 'banco' => $banco,
+                'agencia' => $agencia_tela, 'conta' => $conta_tela, 'openfinance_id' => isset($acc['openfinanceId']) ? (string) $acc['openfinanceId'] : '',
+                'link_conector' => isset($acc['openfinanceLink']) ? (string) $acc['openfinanceLink'] : '',
+                'status_tecnospeed' => $this->status_da_conta($acc), 'origem' => 'CADASTRO'));
             $aqui = $this->CI->of_contas->por_hash($hash);
             if ($aqui) {
                 // A TecnoSpeed devolveu o hash de uma conta já cadastrada aqui (com a agência ou a conta em outro formato)
@@ -240,6 +249,7 @@ class Open_finance_xkey {
                     . (!empty($acc['openfinanceLink']) ? 'link do conector gerado; falta o titular dar o consentimento no banco.' : 'a TecnoSpeed não devolveu o link do conector' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.'),
                 'detalhe' => array('conta_tecnospeed' => $acc),
             ));
+            $this->CI->of_contas->marcar_hash_atual($nova->id, $hash);
             $nova->ja_existia = false;
             return $nova;
         } finally {
@@ -268,25 +278,244 @@ class Open_finance_xkey {
         return $existente;
     }
 
-    /** A mesma conta (banco, agência e conta sem dígito) entre as contas do titular na TecnoSpeed (GET /account). null se não há. */
-    private function conta_na_tecnospeed($pagador, $banco, $agencia, $conta)
+    /* ---------------------------------------------------------------------
+     * Hashes: procurar o cadastro aproveitável na TecnoSpeed e corrigir o da conta
+     * ------------------------------------------------------------------- */
+
+    const MAX_CONSULTAS_HASH = 5;
+    const MINUTOS_CONFERENCIA = 30;
+
+    /**
+     * Cadastro aproveitável da conta bancária na TecnoSpeed (como procurar() do open_finance_vinculo.js do ERP), guardando
+     * todo hash visto em open_finance_contas_hashes:
+     *   1. o hash atual da conta: conexão ativa ou link pendente;
+     *   2. outro cadastro da mesma conta no titular (GET /account) com a conexão ativa;
+     *   3. sem ativo, o primeiro que ainda espera o consentimento com link.
+     * Devolve array('conta' => dados da TecnoSpeed com accountHash, 'ativo' => bool) ou null. Só consultas (GET).
+     */
+    public function procurar($pagador, $banco, $agencia, $conta, $hash_atual, $conta_id)
     {
-        $r = $this->ts()->requisitar('GET', '/account', $pagador);
-        if ($r['erro'] !== '' || !is_array($r['json'])) {
-            return null; // titular novo (sem contas) ou consulta recusada: segue para o cadastro
+        $vistos = array();
+        $consultas = 0;
+        $pendente = null;
+        $guardar = function ($acc, $origem, $id_conta) use ($pagador, $banco, $agencia, $conta) {
+            $this->CI->of_contas->guardar_hash(array('account_hash' => (string) $acc['accountHash'], 'conta_id' => $id_conta,
+                'cnpj_pagador' => $pagador, 'banco' => $banco,
+                'agencia' => isset($acc['agency']) ? (string) $acc['agency'] : (string) $agencia,
+                'conta' => isset($acc['accountNumber']) ? (string) $acc['accountNumber'] : (string) $conta,
+                'openfinance_id' => $this->id_da_conta($acc), 'link_conector' => $this->link_da_conta($acc),
+                'status_tecnospeed' => $this->status_da_conta($acc), 'origem' => $origem));
+        };
+
+        if ($hash_atual) {
+            $vistos[$hash_atual] = true;
+            $consultas++;
+            $acc = $this->consultar_hash($pagador, $hash_atual);
+            if ($acc) {
+                $guardar($acc, 'TECNOSPEED', $conta_id);
+                if ($this->conexao_ativa($acc)) {
+                    return array('conta' => $acc, 'ativo' => true);
+                }
+                if ($this->link_da_conta($acc) !== '') {
+                    $pendente = $acc;
+                }
+            }
         }
-        $lista = isset($r['json']['accounts']) && is_array($r['json']['accounts']) ? $r['json']['accounts'] : array();
-        foreach ($lista as $c) {
-            if (!is_array($c) || empty($c['accountHash'])) {
+
+        $r = $this->ts()->requisitar('GET', '/account', $pagador);
+        $lista = $r['erro'] === '' && is_array($r['json']) && isset($r['json']['accounts']) && is_array($r['json']['accounts']) ? $r['json']['accounts'] : array();
+        foreach ($lista as $cand) {
+            if (!is_array($cand) || empty($cand['accountHash']) || isset($vistos[$cand['accountHash']]) || !$this->mesma_conta_bancaria($cand, $banco, $agencia, $conta)) {
                 continue;
             }
-            if ((isset($c['bankCode']) ? trim((string) $c['bankCode']) : '') === $banco
-                && Open_finance_contas_model::numero_base(isset($c['agency']) ? $c['agency'] : '') === Open_finance_contas_model::numero_base($agencia)
-                && Open_finance_contas_model::numero_base(isset($c['accountNumber']) ? $c['accountNumber'] : '') === Open_finance_contas_model::numero_base($conta)) {
-                return $c;
+            $vistos[$cand['accountHash']] = true;
+            $guardar($cand, 'TECNOSPEED', null);
+            if ($this->conexao_ativa($cand)) {
+                return array('conta' => $cand, 'ativo' => true);
+            }
+            // A lista nem sempre traz a situação da conexão: confere o cadastro
+            if ($consultas >= self::MAX_CONSULTAS_HASH) {
+                continue;
+            }
+            $consultas++;
+            $acc = $this->consultar_hash($pagador, $cand['accountHash']);
+            if ($acc) {
+                $guardar($acc, 'TECNOSPEED', null);
+                if ($this->conexao_ativa($acc)) {
+                    return array('conta' => $acc, 'ativo' => true);
+                }
+                if (!$pendente && $this->link_da_conta($acc) !== '') {
+                    $pendente = $acc;
+                }
             }
         }
-        return null;
+        return $pendente ? array('conta' => $pendente, 'ativo' => false) : null;
+    }
+
+    /**
+     * Corrige o hash da conta. Com $hash (informado pela equipe): confere na TecnoSpeed que é a mesma conta bancária do
+     * titular. Sem $hash: procurar(). Conexão ativa: a conta passa a liberada (a rotina pede o extrato no próximo
+     * horário); sem ela, fica esperando o consentimento com o link desse cadastro. Lança RuntimeException (código HTTP).
+     */
+    public function corrigir($conta, $hash, $user_id)
+    {
+        $hash = trim((string) $hash);
+        if ($hash !== '') {
+            $outra = $this->CI->of_contas->por_hash($hash);
+            if ($outra && (int) $outra->id !== (int) $conta->id) {
+                throw new RuntimeException('Este hash já é da conta ' . $outra->id . ' (' . $outra->banco . ' ' . $outra->agencia . ' ' . $outra->conta . ') no Xkey Chamados.', 409);
+            }
+            $acc = $this->consultar_hash($conta->cnpj_pagador, $hash);
+            if (!$acc) {
+                throw new RuntimeException('A TecnoSpeed não encontrou este hash para o titular ' . $conta->cnpj_pagador . ' (veja o log da TecnoSpeed na aba Logs).', 422);
+            }
+            if (!$this->mesma_conta_bancaria($acc, $conta->banco, $conta->agencia, $conta->conta)) {
+                throw new RuntimeException('Este hash é de outra conta bancária na TecnoSpeed (banco ' . (isset($acc['bankCode']) ? $acc['bankCode'] : '?')
+                    . ', agência ' . (isset($acc['agency']) ? $acc['agency'] : '?') . ', conta ' . (isset($acc['accountNumber']) ? $acc['accountNumber'] : '?') . ').', 422);
+            }
+            $acc['accountHash'] = $hash;
+            $this->CI->of_contas->guardar_hash(array('account_hash' => $hash, 'conta_id' => (int) $conta->id, 'cnpj_pagador' => $conta->cnpj_pagador,
+                'banco' => $conta->banco, 'agencia' => $conta->agencia, 'conta' => $conta->conta, 'openfinance_id' => $this->id_da_conta($acc),
+                'link_conector' => $this->link_da_conta($acc), 'status_tecnospeed' => $this->status_da_conta($acc), 'origem' => 'CORRECAO'));
+            $achado = array('conta' => $acc, 'ativo' => $this->conexao_ativa($acc));
+        } else {
+            $achado = $this->procurar($conta->cnpj_pagador, $conta->banco, $conta->agencia, $conta->conta, $conta->account_hash, (int) $conta->id);
+            if (!$achado) {
+                throw new RuntimeException('Nenhum cadastro desta conta na TecnoSpeed com a conexão ativa ou com o link do conector. Informe o hash certo ou peça ao titular para refazer o consentimento.', 404);
+            }
+            $outra = $this->CI->of_contas->por_hash($achado['conta']['accountHash']);
+            if ($outra && (int) $outra->id !== (int) $conta->id) {
+                throw new RuntimeException('O cadastro aproveitável na TecnoSpeed já é da conta ' . $outra->id . ' no Xkey Chamados: confira as duas contas.', 409);
+            }
+        }
+        return $this->aplicar_hash($conta, $achado, $user_id, $hash !== '' ? 'informado pela equipe' : 'encontrado na TecnoSpeed');
+    }
+
+    /**
+     * Conta já cadastrada que ainda não está liberada (cadastro repetido pela API): confere na TecnoSpeed, no máximo a
+     * cada MINUTOS_CONFERENCIA, se há outro cadastro com a conexão ativa e corrige o hash. Falha não interrompe.
+     */
+    public function conferir_existente($conta)
+    {
+        if ($conta->situacao !== 'A' || $conta->situacao_banco === 'LIBERADO' || !$this->CI->of_contas->hashes_existe()) {
+            return $conta;
+        }
+        $h = $this->CI->db->get_where(Open_finance_contas_model::TABELA_HASHES, array('account_hash' => (string) $conta->account_hash), 1)->row();
+        if ($h && $h->conferido_em && strtotime($h->conferido_em) > time() - self::MINUTOS_CONFERENCIA * 60) {
+            return $conta;
+        }
+        try {
+            $achado = $this->procurar($conta->cnpj_pagador, $conta->banco, $conta->agencia, $conta->conta, $conta->account_hash, (int) $conta->id);
+            if ($achado && ($achado['ativo'] || $achado['conta']['accountHash'] !== $conta->account_hash)) {
+                $outra = $this->CI->of_contas->por_hash($achado['conta']['accountHash']);
+                if (!$outra || (int) $outra->id === (int) $conta->id) {
+                    return $this->aplicar_hash($conta, $achado, null, 'conferido no cadastro repetido')['conta'];
+                }
+            }
+        } catch (Exception $e) {
+            log_message('error', 'Open Finance: conferência do hash da conta ' . $conta->id . ': ' . $e->getMessage());
+        }
+        return $conta;
+    }
+
+    private function aplicar_hash($conta, $achado, $user_id, $como)
+    {
+        $acc = $achado['conta'];
+        $hash = (string) $acc['accountHash'];
+        $troca = $hash !== (string) $conta->account_hash;
+        $link = $this->link_da_conta($acc);
+        $campos = array(
+            'account_hash' => $hash,
+            'openfinance_id' => $achado['ativo'] && $this->id_da_conta($acc) !== '' ? $this->id_da_conta($acc) : null,
+            'situacao_banco' => $achado['ativo'] ? 'LIBERADO' : 'AGUARDANDO_CONSENTIMENTO',
+            'sinc_situacao' => 'P', 'pausa_ate' => null,
+            'sinc_mensagem' => $achado['ativo'] ? 'Hash corrigido: conexão ativa na TecnoSpeed; o extrato vem no próximo horário automático.'
+                : 'Hash corrigido: aguardando o titular dar o consentimento no banco pelo link do conector.',
+            'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => $user_id ? (int) $user_id : null,
+        );
+        if ($link !== '') {
+            $campos['link_conector'] = $link;
+        }
+        if ($troca) {
+            // O protocolo do extrato é do hash antigo
+            $campos['protocolo_id'] = null;
+            $campos['protocolo_em'] = null;
+        }
+        if (!$campos['alterada_por']) {
+            unset($campos['alterada_por']);
+        }
+        $this->CI->of_contas->alterar($conta->id, $campos);
+        $this->CI->of_contas->marcar_hash_atual($conta->id, $hash);
+        $mensagem = 'Hash ' . ($troca ? 'trocado de ' . substr((string) $conta->account_hash, 0, 10) . '... para ' . substr($hash, 0, 10) . '...' : 'mantido (' . substr($hash, 0, 10) . '...)')
+            . ' (' . $como . '): ' . ($achado['ativo'] ? 'conexão ativa, conta liberada.' : 'aguardando o consentimento no banco.');
+        $this->log()->registrar(array('acao' => 'Hash corrigido', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
+            'documento' => $conta->cnpj_pagador, 'mensagem' => $mensagem,
+            'detalhe' => array('hash_anterior' => $conta->account_hash, 'hash_novo' => $hash, 'conta_tecnospeed' => $acc)));
+        return array('conta' => $this->CI->of_contas->por_id($conta->id), 'ativo' => $achado['ativo'], 'trocado' => $troca, 'mensagem' => $mensagem);
+    }
+
+    // GET /account/{hash}: os dados da conta (com accountHash) ou null
+    private function consultar_hash($pagador, $hash)
+    {
+        $r = $this->ts()->requisitar('GET', '/account/' . rawurlencode($hash), $pagador);
+        if ($r['erro'] !== '' || !is_array($r['json'])) {
+            return null;
+        }
+        $acc = isset($r['json']['accounts']) ? $r['json']['accounts'] : $r['json'];
+        if (isset($acc[0]) && is_array($acc[0])) {
+            $acc = $acc[0];
+        }
+        if (!is_array($acc)) {
+            return null;
+        }
+        if (empty($acc['accountHash'])) {
+            $acc['accountHash'] = $hash;
+        }
+        return $acc;
+    }
+
+    // Conexão concluída: vale a situação informada (ATIVO); sem ela, o openfinanceId (só vem depois do consentimento)
+    private function conexao_ativa($acc)
+    {
+        $situacao = strtoupper(trim((string) (isset($acc['statusOpenfinance']) ? $acc['statusOpenfinance'] : (isset($acc['statusOpenFinance']) ? $acc['statusOpenFinance'] : ''))));
+        if ($situacao !== '') {
+            return $situacao === 'ATIVO';
+        }
+        return $this->id_da_conta($acc) !== '';
+    }
+
+    private function status_da_conta($acc)
+    {
+        $situacao = strtoupper(trim((string) (isset($acc['statusOpenfinance']) ? $acc['statusOpenfinance'] : (isset($acc['statusOpenFinance']) ? $acc['statusOpenFinance'] : ''))));
+        if ($situacao !== '') {
+            return mb_substr($situacao, 0, 20, 'UTF-8');
+        }
+        return $this->id_da_conta($acc) !== '' ? 'ATIVO' : 'PENDENTE';
+    }
+
+    private function id_da_conta($acc)
+    {
+        return (string) (!empty($acc['openfinanceId']) ? $acc['openfinanceId'] : (!empty($acc['openFinanceId']) ? $acc['openFinanceId'] : ''));
+    }
+
+    private function link_da_conta($acc)
+    {
+        return (string) (!empty($acc['openfinanceLink']) ? $acc['openfinanceLink'] : (!empty($acc['openFinanceLink']) ? $acc['openFinanceLink'] : ''));
+    }
+
+    // Mesmo banco e conta; a agência compara pelo começo (a TecnoSpeed pode devolver a agência com o dígito colado)
+    private function mesma_conta_bancaria($acc, $banco, $agencia, $conta)
+    {
+        $sem_zeros = function ($v) { return ltrim(preg_replace('/\D/', '', (string) $v), '0'); };
+        if ($sem_zeros(isset($acc['bankCode']) ? $acc['bankCode'] : '') !== $sem_zeros($banco)) {
+            return false;
+        }
+        if ($sem_zeros(isset($acc['accountNumber']) ? $acc['accountNumber'] : '') !== Open_finance_contas_model::numero_base($conta)) {
+            return false;
+        }
+        $ag = Open_finance_contas_model::numero_base($agencia);
+        $ag_acc = $sem_zeros(isset($acc['agency']) ? $acc['agency'] : '');
+        return $ag !== '' && ($ag_acc === $ag || strpos($ag_acc, $ag) === 0);
     }
 
     /** Reativa a conta, só com vaga. */
