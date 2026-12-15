@@ -24,6 +24,11 @@ As contas **não são cadastradas pelo Xkey Chamados**: entram só pela API (`PO
 As vagas são somadas entre a matriz e as filiais (mesma raiz de CNPJ). Se o cliente também tem o SAX Web ERP vigente,
 as contas ativas pelo ERP também ocupam vaga.
 
+O SAX Web ERP confere a mesma licença antes de ligar uma conta (Contas movimento > Open Finance): consulta
+`POST saxweb_app/open_finance_licenca` (`cnpj` e `token` = `token_api` da habilitação do SaxWeb, `titular` = CNPJ da
+filial da conta), que devolve `limite` (Usuários do módulo OpenFinance do grupo) e `em_uso_xkey` (contas do grupo
+cadastradas por esta API); soma as contas com o Open Finance ligado no banco dele e recusa a conta nova sem vaga.
+
 ## Autenticação
 
 Em todas as chamadas:

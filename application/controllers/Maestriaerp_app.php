@@ -20,7 +20,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * qualquer usuário da MaestriaTech (devolve o id e os CNPJs dele habilitados).
  *
  * usuarios: usuários ligados a um CNPJ, para o vínculo no Cadastro de
- * colaboradores do MaestriaTech ERP (só com o token_api da habilitação).
+ * colaboradores do SaxWeb (só com o token_api da habilitação).
+ *
+ * open_finance_licenca: quantidade de contas do Open Finance contratada (módulo
+ * OpenFinance do SAX - OpenFinance) e em uso pela API do Xkey Chamados, para o
+ * SaxWeb ERP conferir antes de ligar uma conta (só com o token_api).
  */
 class Maestriaerp_app extends CI_Controller {
 
@@ -319,22 +323,7 @@ class Maestriaerp_app extends CI_Controller {
     public function usuarios()
     {
         $cnpj = $this->cnpj_da_requisicao();
-        if ($cnpj === null) {
-            return;
-        }
-
-        $token = trim((string) $this->campo_enviado('token'));
-        $habilitacao = $this->db->query("SELECT hp.token_api
-                FROM unidades u
-                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
-                    AND TRIM(COALESCE(hp.prefixo_banco, '')) <> '' AND TRIM(COALESCE(hp.token_api, '')) <> ''
-                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
-                ORDER BY hp.id DESC
-                LIMIT 1",
-            array($this->produto_id(), $cnpj))->row();
-
-        if (!$habilitacao || trim((string) $habilitacao->token_api) === '' || $token === '' || !hash_equals(trim((string) $habilitacao->token_api), $token)) {
-            $this->responder_json(array('erro' => true, 'msg' => 'Token inválido para este CNPJ.'), 401);
+        if ($cnpj === null || !$this->token_do_saxweb($cnpj)) {
             return;
         }
 
@@ -356,6 +345,52 @@ class Maestriaerp_app extends CI_Controller {
             );
         }
         $this->responder_json(array('usuarios' => $usuarios));
+    }
+
+    /**
+     * POST saxweb_app/open_finance_licenca  { "cnpj": "...", "token": "<token_api da habilitação>", "titular": "<CNPJ/CPF>" }
+     *
+     * Licença do Open Finance para o SaxWeb ERP conferir antes de ligar uma conta (Contas movimento > Open Finance):
+     * a quantidade em "Usuários" do módulo OpenFinance das habilitações vigentes do SAX - OpenFinance do grupo do
+     * titular (raiz do CNPJ ou o CPF; matriz e filiais somadas) e as contas desse grupo já em uso pela API do Open
+     * Finance do Xkey Chamados. Titular vazio: o grupo do próprio CNPJ. Só com o token_api da habilitação do SaxWeb.
+     * { "grupo": "12345678", "limite": 3, "em_uso_xkey": 1 }
+     */
+    public function open_finance_licenca()
+    {
+        $cnpj = $this->cnpj_da_requisicao();
+        if ($cnpj === null || !$this->token_do_saxweb($cnpj)) {
+            return;
+        }
+
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $titular = Open_finance_contas_model::digitos($this->campo_enviado('titular'));
+        $grupo = Open_finance_contas_model::grupo($titular !== '' ? $titular : $cnpj);
+        if ($grupo === '') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Informe o CNPJ ou CPF do titular da conta.'), 422);
+            return;
+        }
+        $licenca = $this->of_contas->licenca($grupo);
+        $this->responder_json(array('grupo' => $grupo, 'limite' => (int) $licenca['limite'], 'em_uso_xkey' => $this->of_contas->ativas($grupo)));
+    }
+
+    /** Confere o token_api da habilitação do SaxWeb do CNPJ; responde 401 e devolve false se não confere. */
+    private function token_do_saxweb($cnpj)
+    {
+        $token = trim((string) $this->campo_enviado('token'));
+        $habilitacao = $this->db->query("SELECT hp.token_api
+                FROM unidades u
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
+                ORDER BY hp.id DESC
+                LIMIT 1",
+            array(self::ID_PRODUTO, $cnpj))->row();
+
+        if (!$habilitacao || trim((string) $habilitacao->token_api) === '' || $token === '' || !hash_equals(trim((string) $habilitacao->token_api), $token)) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Token inválido para este CNPJ.'), 401);
+            return false;
+        }
+        return true;
     }
 
     /**
