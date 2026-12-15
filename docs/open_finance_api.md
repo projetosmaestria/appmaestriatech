@@ -118,6 +118,28 @@ da licença do token (de todos os titulares):
 
 Só o extrato de uma conta do CNPJ (`conta` = `id` de `contas`), no mesmo formato do POST.
 
+## POST /api/open_finance/revogar
+
+Revoga a autorização atual da conta na TecnoSpeed e devolve um **link novo** para o titular autorizar de novo, no mesmo
+cadastro (não cria outra conta nem ocupa outra vaga). Use quando a conta foi autorizada errada (ex.: no Nubank, na conta
+pessoal em vez da PJ), quando o banco recusou a conexão ou quando o titular precisa refazer o consentimento.
+
+Corpo (JSON), um dos dois:
+
+| Campo | Exemplo |
+|---|---|
+| `conta` (id devolvido em `contas`) | `{ "conta": 12 }` |
+| `banco`, `agencia`, `conta` (número da conta) | `{ "banco": "260", "agencia": "0001", "conta": "385493950" }` |
+
+Resposta 200: `situacao` = `aguardando_consentimento`, `link_conector` (o link novo) e `conta`. Depois:
+
+1. o titular cancela o compartilhamento antigo no app do banco (Open Finance > Meus compartilhamentos);
+2. abre o `link_conector` novo e autoriza na conta certa (conta de empresa: entrar pelo perfil/opção PJ);
+3. em até 30 minutos a rotina confere a liberação e o extrato volta a chegar.
+
+No máximo uma revogação por conta a cada 10 minutos (429 com o aviso; o link da revogação anterior continua em
+`link_conector` no `GET contas`). Conta inativa: 409; conta que não é do `X-Cnpj`/token: 404.
+
 ## Erros
 
 Sempre `{ "erro": true, "mensagem": "..." }`:
@@ -130,7 +152,7 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 | 405 | Método errado |
 | 409 | Sem vaga, conta inativa ou outra conta sendo cadastrada no mesmo momento |
 | 422 | Campos faltando, `X-Cnpj` que não é CNPJ nem CPF, `titular_nome` faltando (titular de outra empresa) ou datas inválidas |
-| 429 | Mais de 120 chamadas por minuto |
+| 429 | Mais de 120 chamadas por minuto, ou revogação repetida da mesma conta em menos de 10 minutos |
 | 502/503 | A TecnoSpeed recusou ou não respondeu o cadastro |
 
 ## Testar no Postman

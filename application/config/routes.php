@@ -98,3 +98,4 @@ $route['v2/groups/(:any)'] = 'groups/$1';
 $route['api/open_finance/conta']                = 'open_finance_api/conta';
 $route['api/open_finance/contas']               = 'open_finance_api/contas';
 $route['api/open_finance/extrato']              = 'open_finance_api/extrato';
+$route['api/open_finance/revogar']              = 'open_finance_api/revogar';

@@ -18,6 +18,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *        X-Cnpj não é da unidade do token nem de uma filial dela (a TecnoSpeed pede o nome do titular).
  *   GET  api/open_finance/contas   contas do titular do X-Cnpj cadastradas com o token (situação, link, saldo) e as vagas.
  *   GET  api/open_finance/extrato?conta=<id>&inicio=&fim=   só o extrato de uma conta do titular do X-Cnpj.
+ *   POST api/open_finance/revogar  { conta: <id> } ou { banco, agencia, conta }   revoga a autorização atual da conta na
+ *        TecnoSpeed (ex.: autorizada na conta errada) e devolve o link novo para o titular autorizar de novo (mesmo
+ *        cadastro). No máximo uma revogação por conta a cada MINUTOS_ENTRE_REVOGACOES.
  *
  * Só lê o que a rotina automática (crons open_finance, Open_finance_xkey::rotina) gravou: a única chamada à TecnoSpeed
  * daqui é o cadastro da conta nova (o mesmo do card da habilitação). Documentação: docs/open_finance_api.md.
@@ -29,6 +32,7 @@ class Open_finance_api extends CI_Controller {
     const JANELA_SEGUNDOS = 60;
     const DIAS_PADRAO = 30;
     const DIAS_MAXIMO = 366;
+    const MINUTOS_ENTRE_REVOGACOES = 10;
 
     private $unidade = null;   // unidade dona do token (licença)
     private $documento = '';   // CNPJ/CPF do titular da conta (X-Cnpj)
@@ -169,6 +173,63 @@ class Open_finance_api extends CI_Controller {
             'conta' => $this->conta_json($conta),
             'periodo' => array('inicio' => $periodo[0], 'fim' => $periodo[1]),
             'extrato' => $this->extrato_json($conta->id, $periodo),
+        ));
+    }
+
+    /** POST api/open_finance/revogar: revoga a conexão da conta e devolve o link novo. */
+    public function revogar()
+    {
+        if (!$this->exigir('POST')) {
+            return;
+        }
+        $conta = null;
+        $id = (int) $this->campo('conta');
+        $banco = $this->digitos($this->campo('banco'));
+        if ($banco !== '') {
+            // Pelos dados da conta bancária (conta = número da conta)
+            $conta = $this->localizar($banco, $this->digitos($this->campo('agencia')), $this->digitos($this->campo('conta')));
+        } elseif ($id > 0) {
+            foreach ($this->contas_do_titular() as $c) {
+                if ((int) $c->id === $id) {
+                    $conta = $c;
+                }
+            }
+        } else {
+            $this->erro(422, 'Informe conta (id devolvido em contas) ou banco, agencia e conta.');
+            return;
+        }
+        if (!$conta) {
+            $this->erro(404, 'Conta não encontrada para este CNPJ e token.');
+            return;
+        }
+        if ($conta->situacao !== 'A') {
+            $this->erro(409, 'Esta conta está inativa no Xkey Chamados: peça à Xkey para reativá-la.', array('conta' => $this->conta_json($conta)));
+            return;
+        }
+        // Proteção contra repetição (cada revogação é uma chamada à TecnoSpeed)
+        $this->load->library('open_finance_log');
+        if ($this->open_finance_log->tabela()) {
+            $ultima = $this->db->select('criado_em')->where(array('conta_id' => (int) $conta->id, 'acao' => 'Conexão revogada'))
+                ->order_by('id', 'DESC')->limit(1)->get(Open_finance_log::TABELA)->row();
+            if ($ultima && strtotime($ultima->criado_em) > time() - self::MINUTOS_ENTRE_REVOGACOES * 60) {
+                $this->erro(429, 'Esta conta foi revogada há menos de ' . self::MINUTOS_ENTRE_REVOGACOES . ' minutos: use o link devolvido naquela chamada (está em link_conector em contas).',
+                    array('conta' => $this->conta_json($conta)));
+                return;
+            }
+        }
+        @set_time_limit(180);
+        try {
+            $r = $this->open_finance_xkey->revogar($conta, null);
+        } catch (RuntimeException $e) {
+            $this->erro($e->getCode() >= 400 ? $e->getCode() : 422, $e->getMessage(), array('conta' => $this->conta_json($conta)));
+            return;
+        }
+        $conta = $this->of_contas->por_id($conta->id);
+        $this->responder(array(
+            'situacao' => 'aguardando_consentimento',
+            'mensagem' => $r['mensagem'] . ' Peça ao titular para cancelar também o compartilhamento antigo no app do banco antes de autorizar.',
+            'link_conector' => (string) $r['link'],
+            'conta' => $this->conta_json($conta),
         ));
     }
 
