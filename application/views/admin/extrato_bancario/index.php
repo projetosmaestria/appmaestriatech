@@ -2,6 +2,12 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 // Extrato bancário (chamado 52445): extrato das contas do cliente no Open Finance, trazido pela rotina automática do
 // Xkey Chamados. Dados por AJAX (dados), no DOM só por .text().
+// Usuário com contas de mais de uma unidade: filtro por unidade antes da conta.
+$unidades = array();
+foreach ($contas as $c) {
+    $unidades[$c['unidade_id']] = $c['unidade'] !== '' ? $c['unidade'] : 'Unidade ' . $c['unidade_id'];
+}
+asort($unidades);
 ?>
 <div class="content-wrapper">
     <section class="content-header">
@@ -23,6 +29,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         <?php } else { ?>
             <div class="box">
                 <div class="box-header with-border eb-toolbar">
+                    <?php if (count($unidades) > 1) { ?>
+                        <select id="eb-unidade" class="form-control eb-conta" title="Unidade">
+                            <option value="">Todas as unidades</option>
+                            <?php foreach ($unidades as $id => $nome) { ?>
+                                <option value="<?php echo (int) $id ?>"><?php echo html_escape($nome) ?></option>
+                            <?php } ?>
+                        </select>
+                    <?php } ?>
                     <select id="eb-conta" class="form-control eb-conta">
                         <?php foreach ($contas as $c) { ?>
                             <option value="<?php echo (int) $c['id'] ?>"><?php echo html_escape($c['nome']) ?></option>
@@ -163,6 +177,17 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $('#eb-fim').val(iso(hoje));
         $('#eb-inicio').val(iso(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 30)));
         $('#eb-conta').on('change', consultar);
+        // Filtro por unidade: só as contas dela no seletor de conta
+        $('#eb-unidade').on('change', function () {
+            var unidade = $(this).val();
+            var $conta = $('#eb-conta').empty();
+            $.each(contas, function (i, c) {
+                if (!unidade || String(c.unidade_id) === unidade) {
+                    $conta.append(el('option', '', c.nome).attr('value', c.id));
+                }
+            });
+            consultar();
+        });
         $('#eb-consultar').on('click', consultar);
         $('#eb-csv').on('click', function (e) {
             e.preventDefault();

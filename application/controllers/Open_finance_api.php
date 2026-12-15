@@ -77,11 +77,15 @@ class Open_finance_api extends CI_Controller {
                     'banco' => $banco, 'agencia' => $agencia, 'agencia_digito' => (string) $this->campo('agencia_digito'),
                     'conta' => $conta_num, 'conta_digito' => (string) $this->campo('conta_digito'),
                     'permitir_outra_raiz' => true, 'titular_nome' => (string) $this->campo('titular_nome'),
+                    'devolver_existente' => true,
                 ), null);
             } catch (RuntimeException $e) {
                 $this->erro($e->getCode() >= 400 ? $e->getCode() : 422, $e->getMessage());
                 return;
             }
+        }
+        if (empty($conta->ja_existia) && isset($conta->ja_existia)) {
+            // Cadastrada agora (ou o accountHash que já existia na TecnoSpeed foi aproveitado)
             log_message('info', 'Open Finance API: conta ' . $conta->id . ' cadastrada para a unidade ' . $this->unidade->id);
             $this->responder(array(
                 'situacao' => 'aguardando_consentimento',
@@ -89,6 +93,10 @@ class Open_finance_api extends CI_Controller {
                 'link_conector' => (string) $conta->link_conector,
                 'conta' => $this->conta_json($conta),
             ), 201);
+            return;
+        }
+        if ((int) $conta->unidade_id !== (int) $this->unidade->id) {
+            $this->erro(409, 'Esta conta já está cadastrada no Open Finance com o token de outra unidade.');
             return;
         }
         if ($conta->situacao !== 'A') {

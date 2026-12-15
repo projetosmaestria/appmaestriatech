@@ -72,6 +72,11 @@ não precisa vir).
 | Liberada | 200 | `liberada` | `extrato` do período e o `saldo` da conta |
 | Inativa (vaga liberada pela Xkey) | 409 | | mensagem para pedir a reativação à Xkey |
 
+Cadastro repetido: a mesma conta (banco, agência e conta comparados sem o dígito e sem zeros à esquerda: "4340-0" = "4340",
+"27511-5" = "27511") nunca é cadastrada duas vezes na TecnoSpeed. Chamadas repetidas ou ao mesmo tempo devolvem a conta já
+cadastrada (200, com a situação dela); se a conta já existe na TecnoSpeed para o titular (cadastro anterior ou do ERP), o
+`accountHash` dela é aproveitado, sem criar outro. A conta cadastrada com o token de outra unidade responde 409.
+
 Resposta com a conta liberada:
 
 ```json

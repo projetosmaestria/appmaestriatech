@@ -35,6 +35,8 @@ class Extrato_bancario extends Admin_Controller {
         foreach ($this->contas() as $c) {
             $contas[] = array(
                 'id' => (int) $c->id,
+                'unidade_id' => (int) $c->unidade_id,
+                'unidade' => trim((string) ($c->unidade ?: $c->razao_social)),
                 'nome' => trim((string) $c->apelido) !== '' ? $c->apelido : 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
                 'detalhe' => 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta . ' · ' . trim((string) ($c->unidade ?: $c->razao_social)),
                 'liberada' => $c->situacao_banco === 'LIBERADO',

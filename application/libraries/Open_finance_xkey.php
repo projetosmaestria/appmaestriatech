@@ -132,15 +132,18 @@ class Open_finance_xkey {
         }
         $agencia_tela = ltrim($agencia, '0') . ($agencia_dv !== '' ? '-' . $agencia_dv : '');
         $conta_tela = ltrim($conta, '0') . ($conta_dv !== '' ? '-' . $conta_dv : '');
-        $existente = $this->CI->of_contas->por_dados($pagador, $banco, $agencia_tela, $conta_tela);
-        if ($existente) {
-            throw new RuntimeException('Esta conta já está cadastrada no Open Finance' . ($existente->situacao === 'A' ? '.' : ' (inativa): reative-a na lista.'), 409);
-        }
-
+        // A mesma conta nunca é cadastrada duas vezes na TecnoSpeed (cada POST /account gera outro accountHash e o banco
+        // passa a recusar o consentimento repetido). Conferido de novo dentro da trava: duas chamadas seguidas do
+        // mesmo cadastro esperam uma pela outra e a segunda encontra a conta que a primeira gravou.
+        $this->conferir_repetida($pagador, $banco, $agencia, $conta, $d);
         if (!$this->CI->of_contas->travar(self::TRAVA_LIMITE)) {
             throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.', 409);
         }
         try {
+            $repetida = $this->conferir_repetida($pagador, $banco, $agencia, $conta, $d);
+            if ($repetida) {
+                return $repetida;
+            }
             $uso = $this->uso($grupo);
             if ($uso['limite'] <= 0) {
                 throw new RuntimeException('Este cliente não tem licença vigente do Open Finance (produto SAX - OpenFinance, módulo OpenFinance).', 403);
@@ -172,6 +175,31 @@ class Open_finance_xkey {
                 }
             }
 
+            // A conta já existe na TecnoSpeed para este titular (cadastro anterior, do ERP ou de uma chamada que caiu no
+            // meio): aproveita o accountHash dela em vez de criar outro.
+            $na_tecnospeed = $this->conta_na_tecnospeed($pagador, $banco, $agencia, $conta);
+            if ($na_tecnospeed) {
+                $hash = trim((string) $na_tecnospeed['accountHash']);
+                $aqui = $this->CI->of_contas->por_hash($hash);
+                if ($aqui) {
+                    return $this->ja_cadastrada($aqui, $d);
+                }
+                $nova = $this->CI->of_contas->incluir(array(
+                    'unidade_id' => (int) $unidade->id, 'grupo' => $grupo, 'cnpj_pagador' => $pagador,
+                    'apelido' => trim((string) $d['apelido']) !== '' ? mb_substr(trim((string) $d['apelido']), 0, 100, 'UTF-8') : null,
+                    'banco' => $banco, 'agencia' => $agencia_tela, 'conta' => $conta_tela, 'account_hash' => $hash,
+                    'openfinance_id' => !empty($na_tecnospeed['openfinanceId']) ? (string) $na_tecnospeed['openfinanceId'] : null,
+                    'link_conector' => !empty($na_tecnospeed['openfinanceLink']) ? (string) $na_tecnospeed['openfinanceLink'] : null,
+                    'situacao' => 'A', 'situacao_banco' => !empty($na_tecnospeed['openfinanceId']) ? 'LIBERADO' : 'AGUARDANDO_CONSENTIMENTO',
+                    'criada_por' => (int) $user_id ?: null,
+                ));
+                $this->log()->registrar(array('acao' => 'Conta já existente na TecnoSpeed', 'conta_id' => $nova ? (int) $nova->id : null,
+                    'mensagem' => 'Conta ' . $banco . ' ' . $agencia_tela . ' ' . $conta_tela . ' já estava na TecnoSpeed para este titular: aproveitado o accountHash existente, sem cadastrar outro.',
+                    'detalhe' => array('conta_tecnospeed' => $na_tecnospeed)));
+                $nova->ja_existia = false;
+                return $nova;
+            }
+
             $dados_conta = array('bankCode' => $banco, 'agency' => $agencia, 'accountNumber' => $conta,
                 'convenioNumber' => '22', 'remessaSequential' => 0, 'statementActived' => true);
             if ($agencia_dv !== '') {
@@ -191,8 +219,10 @@ class Open_finance_xkey {
             if ($hash === '') {
                 throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.', 502);
             }
-            if ($this->CI->of_contas->por_hash_existe($hash)) {
-                throw new RuntimeException('Esta conta já está no Open Finance da TecnoSpeed com outro cadastro aqui. Confira a lista de contas.', 409);
+            $aqui = $this->CI->of_contas->por_hash($hash);
+            if ($aqui) {
+                // A TecnoSpeed devolveu o hash de uma conta já cadastrada aqui (com a agência ou a conta em outro formato)
+                return $this->ja_cadastrada($aqui, $d);
             }
             $nova = $this->CI->of_contas->incluir(array(
                 'unidade_id' => (int) $unidade->id, 'grupo' => $grupo, 'cnpj_pagador' => $pagador,
@@ -210,10 +240,53 @@ class Open_finance_xkey {
                     . (!empty($acc['openfinanceLink']) ? 'link do conector gerado; falta o titular dar o consentimento no banco.' : 'a TecnoSpeed não devolveu o link do conector' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.'),
                 'detalhe' => array('conta_tecnospeed' => $acc),
             ));
+            $nova->ja_existia = false;
             return $nova;
         } finally {
             $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
         }
+    }
+
+    /**
+     * Conta já cadastrada aqui para o titular (mesmo banco, agência e conta, em qualquer formato). Com
+     * devolver_existente (API) devolve a conta com ja_existia = true; sem (tela), recusa com 409.
+     */
+    private function conferir_repetida($pagador, $banco, $agencia, $conta, $d)
+    {
+        $existente = $this->CI->of_contas->mesma_conta($pagador, $banco, $agencia, $conta);
+        return $existente ? $this->ja_cadastrada($existente, $d) : null;
+    }
+
+    private function ja_cadastrada($existente, $d)
+    {
+        if (empty($d['devolver_existente'])) {
+            throw new RuntimeException('Esta conta já está cadastrada no Open Finance' . ($existente->situacao === 'A' ? '.' : ' (inativa): reative-a na lista.'), 409);
+        }
+        $this->log()->registrar(array('acao' => 'Cadastro repetido', 'conta_id' => (int) $existente->id,
+            'mensagem' => 'Pedido de cadastro de uma conta que já existe: devolvida a conta ' . $existente->id . ', sem cadastrar outra na TecnoSpeed.'));
+        $existente->ja_existia = true;
+        return $existente;
+    }
+
+    /** A mesma conta (banco, agência e conta sem dígito) entre as contas do titular na TecnoSpeed (GET /account). null se não há. */
+    private function conta_na_tecnospeed($pagador, $banco, $agencia, $conta)
+    {
+        $r = $this->ts()->requisitar('GET', '/account', $pagador);
+        if ($r['erro'] !== '' || !is_array($r['json'])) {
+            return null; // titular novo (sem contas) ou consulta recusada: segue para o cadastro
+        }
+        $lista = isset($r['json']['accounts']) && is_array($r['json']['accounts']) ? $r['json']['accounts'] : array();
+        foreach ($lista as $c) {
+            if (!is_array($c) || empty($c['accountHash'])) {
+                continue;
+            }
+            if ((isset($c['bankCode']) ? trim((string) $c['bankCode']) : '') === $banco
+                && Open_finance_contas_model::numero_base(isset($c['agency']) ? $c['agency'] : '') === Open_finance_contas_model::numero_base($agencia)
+                && Open_finance_contas_model::numero_base(isset($c['accountNumber']) ? $c['accountNumber'] : '') === Open_finance_contas_model::numero_base($conta)) {
+                return $c;
+            }
+        }
+        return null;
     }
 
     /** Reativa a conta, só com vaga. */

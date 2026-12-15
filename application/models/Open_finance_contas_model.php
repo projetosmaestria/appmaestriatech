@@ -147,6 +147,33 @@ class Open_finance_contas_model extends CI_Model {
         return $this->db->get_where(self::TABELA, array('cnpj_pagador' => $pagador, 'banco' => $banco, 'agencia' => $agencia, 'conta' => $conta), 1)->row();
     }
 
+    /**
+     * Mesma conta do titular, qualquer que seja o formato gravado: banco igual e agência e conta iguais sem o dígito e
+     * sem zeros à esquerda ("4340-0" = "4340" = "04340"; "27511-5" = "27511"). Ativas primeiro.
+     */
+    public function mesma_conta($pagador, $banco, $agencia, $conta)
+    {
+        foreach ($this->db->order_by('situacao', 'ASC')->order_by('id', 'ASC')
+            ->get_where(self::TABELA, array('cnpj_pagador' => (string) $pagador, 'banco' => (string) $banco))->result() as $c) {
+            if (self::numero_base($c->agencia) === self::numero_base($agencia) && self::numero_base($c->conta) === self::numero_base($conta)) {
+                return $c;
+            }
+        }
+        return null;
+    }
+
+    /** Agência ou conta sem o dígito (depois do "-") e sem zeros à esquerda. */
+    public static function numero_base($valor)
+    {
+        $partes = explode('-', (string) $valor);
+        return ltrim(preg_replace('/\D/', '', $partes[0]), '0');
+    }
+
+    public function por_hash($hash)
+    {
+        return $this->db->get_where(self::TABELA, array('account_hash' => (string) $hash), 1)->row();
+    }
+
     public function incluir($dados)
     {
         $dados['criada_em'] = date('Y-m-d H:i:s');
@@ -255,7 +282,7 @@ class Open_finance_contas_model extends CI_Model {
     private function contas_do_usuario_sem_licenca($user_id, $todas = false)
     {
         $filtro = $todas ? '' : ' AND c.unidade_id IN (SELECT uu.unidade_id FROM user_unidade uu WHERE uu.user_id = ' . (int) $user_id . ')';
-        return $this->db->query("SELECT c.id, c.grupo, c.apelido, c.banco, c.agencia, c.conta, c.cnpj_pagador, c.situacao_banco, c.sinc_situacao,
+        return $this->db->query("SELECT c.id, c.unidade_id, c.grupo, c.apelido, c.banco, c.agencia, c.conta, c.cnpj_pagador, c.situacao_banco, c.sinc_situacao,
                 c.sinc_mensagem, c.ultima_sinc, c.sincronizado_ate, c.saldo, c.saldo_em, c.consentimento_ate, u.unidade, u.razao_social
             FROM " . self::TABELA . " c
             LEFT JOIN unidades u ON u.id = c.unidade_id
