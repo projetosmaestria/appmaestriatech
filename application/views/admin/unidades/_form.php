@@ -148,7 +148,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                         </div>
                         <div class="box-body table-responsive no-padding">
                             <?php if ($produtos_app) { $pode_token = !empty($pode_ver_token_api); ?>
-                                <table class="table lista-tabela">
+                                <table class="table lista-tabela tabela-dados-app">
                                     <thead>
                                         <tr>
                                             <th>Produto</th>
@@ -656,6 +656,8 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
 <?php $this->load->view('admin/_partials/lista_estilos'); ?>
 <style type="text/css">
     .unidade-integracoes { border-top: 1px solid #f0f0f0; padding-top: 10px; }
+    /* Dados do APP: campos na mesma altura e os botões (Implantar base) logo abaixo de cada um */
+    .tabela-dados-app > tbody > tr > td { vertical-align: top !important; }
     .unidade-integracoes a { display: block; padding: 3px 0; }
     .unidade-integracoes .fa { width: 18px; color: #777; }
 </style>
