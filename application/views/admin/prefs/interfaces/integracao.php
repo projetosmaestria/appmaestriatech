@@ -88,6 +88,38 @@ $nome_criador = $token_ativo ? trim($token_ativo->first_name . ' ' . $token_ativ
   <?php echo html_escape($url_usuarios) ?></pre>
                                         </div>
                                     <?php } ?>
+
+                                    <h4 class="integracao-titulo">Contratação de produtos pelo cliente</h4>
+                                    <?php if (empty($email_contratacao_ok)) { ?>
+                                        <div class="alert alert-warning">Aplique o script <code>sql/2026-12-16_contratacao_produtos.sql</code> no banco para usar a contratação de produtos.</div>
+                                    <?php } else { ?>
+                                        <p class="text-muted">A cada contratação, os usuários do grupo admin recebem uma notificação no sino e estes endereços recebem um e-mail. O contato da filial recebe o e-mail cadastrado no produto.</p>
+                                        <?php echo form_open('prefs/integracao', array('class' => 'form-inline')); ?>
+                                            <input type="hidden" name="nonce" value="<?php echo html_escape($nonce) ?>">
+                                            <input type="hidden" name="acao" value="email_contratacao">
+                                            <div class="form-group" style="min-width: 360px;">
+                                                <input type="text" name="email_aviso_contratacao" class="form-control" style="width: 100%;" maxlength="300" placeholder="financeiro@empresa.com.br, comercial@empresa.com.br" value="<?php echo html_escape($email_contratacao) ?>">
+                                            </div>
+                                            <button type="submit" class="btn btn-primary btn-flat"><i class="fa fa-check"></i> Salvar</button>
+                                        <?php echo form_close(); ?>
+                                        <p class="help-block">Vários endereços separados por vírgula. Vazio: só a notificação interna.</p>
+
+                                        <div class="integracao-endpoint">
+                                            <p><span class="label label-primary">POST</span> <code><?php echo html_escape(site_url('contratacao/produtos')) ?></code></p>
+                                            <p class="text-muted">Lista os produtos habilitados da filial e os que ela pode contratar, com os valores. Usa o token gerado em Unidades &gt; Editar &gt; Token de contratação.</p>
+<pre>curl -X POST -H "Authorization: Bearer TOKEN_DA_FILIAL" -H "Content-Type: application/json"   -d '{"cnpj":"12.345.678/0001-90"}' <?php echo html_escape(site_url('contratacao/produtos')) ?></pre>
+                                        </div>
+                                        <div class="integracao-endpoint">
+                                            <p><span class="label label-primary">POST</span> <code><?php echo html_escape(site_url('contratacao/contratar')) ?></code></p>
+                                            <p class="text-muted">Contrata um produto: habilita para a filial por 12 meses a partir de hoje. Os valores precisam ser os mesmos da lista; se mudaram, volta 409 com os valores atuais.</p>
+<pre>curl -X POST -H "Authorization: Bearer TOKEN_DA_FILIAL" -H "Content-Type: application/json"   -d '{"cnpj":"12.345.678/0001-90","id_produto":3,"valor_licenca":100.00,"valor_manutencao":10.00,"valor_implantacao":10.00,"contratante_nome":"Maria","contratante_email":"maria@cliente.com.br"}'   <?php echo html_escape(site_url('contratacao/contratar')) ?></pre>
+                                        </div>
+                                        <div class="integracao-endpoint">
+                                            <p><span class="label label-primary">POST</span> <code><?php echo html_escape(site_url('contratacao/clientes')) ?></code></p>
+                                            <p class="text-muted">Relatório para o administrativo: clientes com produtos habilitados, valores e vigência. Autenticada pelo e-mail e senha de um usuário do grupo admin. Filtros opcionais: situacao (vigente, vencendo, vencida, desabilitada), produto_id, origem (cliente ou equipe), pagina e por_pagina.</p>
+<pre>curl -X POST -H "Content-Type: application/json" -d '{"email":"admin@empresa.com.br","password":"SENHA","situacao":"vigente,vencendo"}'   <?php echo html_escape(site_url('contratacao/clientes')) ?></pre>
+                                        </div>
+                                    <?php } ?>
                                 </div>
                             </div>
                         </div>

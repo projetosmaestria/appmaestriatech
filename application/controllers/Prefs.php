@@ -745,6 +745,20 @@ class Prefs extends Admin_Controller {
             $acao = (string) $this->input->post('acao');
             if ($nonce === '' || !hash_equals($nonce, (string) $this->input->post('nonce'))) {
                 $this->session->set_flashdata('message', show_alert_error('A página expirou. Tente de novo.'));
+            } elseif ($acao === 'email_contratacao') {
+                // Endereços da equipe avisados a cada contratação de produto pelo cliente (separados por vírgula ou ponto e vírgula).
+                $this->load->library('contratacao_aviso');
+                $digitados = preg_split('/[\s,;]+/', (string) $this->input->post('email_aviso_contratacao'), -1, PREG_SPLIT_NO_EMPTY);
+                $validos = $this->contratacao_aviso->enderecos(implode(' ', $digitados));
+                if (!$this->db->field_exists('email_aviso_contratacao', 'admin_preferences')) {
+                    $this->session->set_flashdata('message', show_alert_error('Aplique o script sql/2026-12-16_contratacao_produtos.sql no banco.'));
+                } elseif (count($validos) !== count(array_unique(array_map('strtolower', $digitados)))) {
+                    $this->session->set_flashdata('message', show_alert_error('Há endereço de e-mail inválido na lista. Nada foi salvo.'));
+                } else {
+                    $this->db->where('empresa_id', $empresa_id)->update('admin_preferences', array('email_aviso_contratacao' => $validos ? substr(implode(', ', $validos), 0, 300) : null));
+                    $this->session->set_flashdata('message', show_alert_success($validos ? 'E-mails de aviso de contratação salvos.' : 'Nenhum e-mail de aviso configurado: só a notificação interna será enviada.'));
+                    $this->ion_auth->create_auditoria(array('user_id' => $user_id, 'empresa_id' => $empresa_id, 'controlador' => 'prefs', 'metodo' => 'integracao', 'obs' => 'email_aviso_contratacao'));
+                }
             } elseif (!$this->integracao_token_model->disponivel()) {
                 $this->session->set_flashdata('message', show_alert_error('Aplique o script sql/2026-11-17_integracao_token.sql no banco antes de gerar o token.'));
             } elseif ($acao === 'gerar') {
@@ -775,6 +789,9 @@ class Prefs extends Admin_Controller {
         $this->data['message'] = $this->session->flashdata('message');
         $this->data['token_novo'] = (string) $this->session->flashdata('integracao_token_novo');
         $this->data['tabela_ok'] = $this->integracao_token_model->disponivel();
+        $this->data['email_contratacao_ok'] = $this->db->field_exists('email_aviso_contratacao', 'admin_preferences');
+        $linha_email = $this->data['email_contratacao_ok'] ? $this->db->select('email_aviso_contratacao')->where('empresa_id', $empresa_id)->get('admin_preferences')->row() : null;
+        $this->data['email_contratacao'] = $linha_email ? (string) $linha_email->email_aviso_contratacao : '';
         $this->data['token_ativo'] = $this->integracao_token_model->ativo($empresa_id);
         $this->data['nonce'] = $nonce;
         $this->template->admin_render('admin/prefs/interfaces/integracao', $this->data);

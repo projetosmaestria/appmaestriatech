@@ -23,8 +23,10 @@ class Notificacoes extends MY_Controller {
         if (!$this->ion_auth->logged_in()) {
             redirect('auth/login', 'refresh');
         }
+        $contratacao = $this->db->where('id', (int) $id)->where('user_id', $this->usuario())->where('tipo', 'contratacao')->count_all_results('chamado_notificacao') > 0;
         $chamado_id = $this->chamado_notificacoes_model->marcar_lida((int) $id, $this->usuario(), $this->empresa());
-        redirect($chamado_id ? 'chamados/details/' . $chamado_id : 'chamados', 'refresh');
+        // Aviso de contratação de produto não tem chamado: abre as habilitações.
+        redirect($contratacao ? 'habilitacoes' : ($chamado_id ? 'chamados/details/' . $chamado_id : 'chamados'), 'refresh');
     }
 
     // Notificações que ainda não apareceram como aviso na tela (já ficam marcadas como exibidas).

@@ -115,14 +115,10 @@ class Produtos_modulos extends Admin_Controller {
             ->get('produtos')->result();
     }
 
-    // "1.234,56" ou "1234.56" -> "1234.56"
+    // "1.234,56" ou "1234.56" -> "1234.56" (helper valor_decimal_br)
     private function valor_decimal($valor)
     {
-        $valor = trim((string) $valor);
-        if (strpos($valor, ',') !== false) {
-            $valor = str_replace(',', '.', str_replace('.', '', $valor));
-        }
-        return number_format((float) $valor, 2, '.', '');
+        return valor_decimal_br($valor);
     }
 
     public function _produto_da_empresa($id)
