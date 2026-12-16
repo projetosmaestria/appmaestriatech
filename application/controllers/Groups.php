@@ -27,14 +27,15 @@ class Groups extends Admin_Controller {
         }
 
         $empresa_id = (int) $this->session->userdata('empresa_id');
-        $grupos = $this->db->select('g.id, g.name, g.description, g.bgcolor, g.limited, g.permissoes,
+        $tem_ativo = $this->ion_auth_model->tem_coluna_ativo('groups');
+        $grupos = $this->db->select('g.id, g.name, g.description, g.bgcolor, g.limited, g.permissoes, ' . ($tem_ativo ? 'g.ativo' : "'S' AS ativo") . ',
                 COUNT(DISTINCT CASE WHEN u.active = 1 THEN u.id END) AS usuarios_ativos,
                 COUNT(DISTINCT u.id) AS usuarios', false)
             ->from('groups g')
             ->join('users_groups ug', 'ug.group_id = g.id', 'left')
             ->join('users u', 'u.id = ug.user_id', 'left')
             ->where('g.empresa_id', $empresa_id)
-            ->group_by('g.id, g.name, g.description, g.bgcolor, g.limited, g.permissoes')
+            ->group_by('g.id, g.name, g.description, g.bgcolor, g.limited, g.permissoes' . ($tem_ativo ? ', g.ativo' : ''))
             ->order_by('g.name', 'ASC')
             ->get()->result();
 
@@ -67,6 +68,12 @@ class Groups extends Admin_Controller {
         $this->data['total_permissoes'] = $total_permissoes;
         $this->data['can_create'] = $this->ion_auth->has_permissao('groups', 'create');
         $this->data['can_edit'] = $this->ion_auth->has_permissao('groups', 'edit');
+        // Inativar / Excluir: mesma regra da antiga rota delete (permissão groups/delete e grupo admin).
+        $this->data['can_delete'] = $this->ion_auth->has_permissao('groups', 'delete') && $this->ion_auth->is_admin();
+        $this->data['tem_ativo'] = $tem_ativo;
+        if ($this->data['can_delete']) {
+            $this->data['nonce'] = $this->nonce();
+        }
 
         $this->template->admin_render('admin/groups/index', $this->data);
     }
@@ -94,21 +101,102 @@ class Groups extends Admin_Controller {
         $this->formulario($group);
 	}
 
+	// A antiga rota delete abria uma view vazia: a exclusão agora é pela listagem (situacao).
 	public function delete()
 	{
-        if ( ! $this->ion_auth->logged_in() OR ! $this->ion_auth->has_permissao("groups", "delete"))
-        {
-            redirect('auth/login', 'refresh');
-        }
-        elseif ( ! $this->ion_auth->is_admin())
-		{
-            return show_error('You must be an administrator to view this page.');
-        }
-        else
-        {
-            $this->load->view('admin/groups/delete');
-        }
+        redirect('groups', 'refresh');
 	}
+
+	/**
+	 * Inativar, reativar ou excluir um grupo da empresa (POST da listagem: acao, id, nonce).
+	 * Os grupos com papel nas Preferências (admin, alunos, vendedores) e o de clientes dos chamados não saem.
+	 * Excluir só sem nenhum vínculo no banco (membros, canais de mensagens, preferências...).
+	 */
+	public function situacao()
+	{
+        if ( ! $this->ion_auth->logged_in() OR ! $this->ion_auth->has_permissao('groups', 'delete') OR ! $this->ion_auth->is_admin())
+        {
+            $this->session->set_flashdata('message', show_alert_error('Você não tem permissão para inativar ou excluir grupos.'));
+            redirect('groups', 'refresh');
+        }
+        $nonce = (string) $this->session->userdata('groups_nonce');
+        if ($this->input->method() !== 'post' || $nonce === '' || !hash_equals($nonce, (string) $this->input->post('nonce')))
+        {
+            $this->session->set_flashdata('message', show_alert_error('A página expirou. Tente de novo.'));
+            redirect('groups', 'refresh');
+        }
+
+        $empresa_id = (int) $this->session->userdata('empresa_id');
+        $acao = (string) $this->input->post('acao');
+        $grupo = $this->db->where('id', (int) $this->input->post('id'))->where('empresa_id', $empresa_id)->get('groups')->row();
+        if (!$grupo || !in_array($acao, array('inativar', 'reativar', 'excluir'), true))
+        {
+            $this->session->set_flashdata('message', show_alert_error('Grupo não encontrado.'));
+            redirect('groups', 'refresh');
+        }
+        $id = (int) $grupo->id;
+        $nome = html_escape($grupo->name);
+
+        $papel = $this->papel_fixo($grupo);
+        if ($papel !== '' && $acao !== 'reativar')
+        {
+            $this->session->set_flashdata('message', show_alert_error('O grupo ' . $nome . ' não pode ser inativado nem excluído: ' . $papel . '.'));
+            redirect('groups', 'refresh');
+        }
+
+        if ($acao === 'excluir')
+        {
+            $this->load->model('vinculos_model');
+            $vinculos = $this->vinculos_model->contar(array('group_id', 'grupo_admin', 'grupo_aluno', 'grupo_vendedor'), $id);
+            if ($vinculos)
+            {
+                $this->session->set_flashdata('message', show_alert_error('O grupo ' . $nome . ' não pode ser excluído porque ainda tem vínculos: ' .
+                    html_escape($this->vinculos_model->descrever($vinculos, array('users_groups' => 'usuários no grupo', 'mensagem_canal_grupo' => 'canais de mensagens', 'admin_preferences' => 'preferências da empresa'))) .
+                    '. Tire os vínculos ou use "Inativar".'));
+                redirect('groups', 'refresh');
+            }
+            $this->db->where('id', $id)->where('empresa_id', $empresa_id)->delete('groups');
+            $this->ion_auth->create_auditoria(array('user_id' => $this->session->userdata('user_id'), 'empresa_id' => $empresa_id, 'controlador' => 'groups', 'metodo' => 'excluir', 'obs' => 'Grupo ' . $id . ' (' . $grupo->name . ') excluído.'));
+            $this->session->set_flashdata('message', show_alert_success('Grupo ' . $nome . ' excluído.'));
+            redirect('groups', 'refresh');
+        }
+
+        if (!$this->ion_auth_model->tem_coluna_ativo('groups'))
+        {
+            $this->session->set_flashdata('message', show_alert_error('Para inativar grupos, aplique o script sql/2026-12-16_groups_empresas_ativo.sql no banco.'));
+            redirect('groups', 'refresh');
+        }
+        $ativo = $acao === 'reativar' ? 'S' : 'N';
+        $this->db->where('id', $id)->where('empresa_id', $empresa_id)->update('groups', array('ativo' => $ativo));
+        $this->ion_auth->create_auditoria(array('user_id' => $this->session->userdata('user_id'), 'empresa_id' => $empresa_id, 'controlador' => 'groups', 'metodo' => $acao, 'obs' => 'Grupo ' . $id . ' (' . $grupo->name . ') ' . ($ativo === 'S' ? 'reativado' : 'inativado') . '.'));
+        $this->session->set_flashdata('message', show_alert_success($ativo === 'S'
+            ? 'Grupo ' . $nome . ' reativado: os membros voltam a ter as permissões dele.'
+            : 'Grupo ' . $nome . ' inativado: os membros deixam de ter as permissões dele (continuam nos outros grupos).'));
+        redirect('groups', 'refresh');
+	}
+
+    // Grupos que o sistema usa por papel: não podem ser inativados nem excluídos. Devolve o motivo ou ''.
+    private function papel_fixo($grupo)
+    {
+        $prefs = $this->ion_auth->get_admin_preferences();
+        if ($prefs && (int) $prefs->grupo_admin === (int) $grupo->id) { return 'é o grupo de administradores (Preferências)'; }
+        if ($prefs && (int) $prefs->grupo_aluno === (int) $grupo->id) { return 'é o grupo de alunos (Preferências)'; }
+        if ($prefs && (int) $prefs->grupo_vendedor === (int) $grupo->id) { return 'é o grupo de vendedores (Preferências)'; }
+        if (in_array(mb_strtolower(trim($grupo->name), 'UTF-8'), array('clientes', 'cliente'), true)) { return 'é o grupo de clientes usado na abertura de chamados e na integração'; }
+        if ($grupo->name === $this->config->item('admin_group', 'ion_auth')) { return 'é o grupo admin'; }
+        return '';
+    }
+
+    // Código da sessão exigido nos POSTs da listagem (o CSRF global está desligado).
+    private function nonce()
+    {
+        $nonce = (string) $this->session->userdata('groups_nonce');
+        if ($nonce === '') {
+            $nonce = sha1(uniqid(mt_rand(), true) . session_id());
+            $this->session->set_userdata('groups_nonce', $nonce);
+        }
+        return $nonce;
+    }
 
     // Criação ($group = null) e edição compartilham o formulário admin/groups/_form.
     private function formulario($group)

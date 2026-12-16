@@ -44,10 +44,12 @@ foreach ($empresas as $empresa) {
                     </thead>
                     <tbody>
                         <?php foreach ($empresas as $empresa) { ?>
-                            <tr class="<?php echo $empresa->menus > 0 ? 'is-ativo' : 'is-inativo' ?>" data-busca="<?php echo html_escape(mb_strtolower($empresa->nome, 'UTF-8')) ?>">
+                            <?php $empresa_inativa = isset($empresa->ativo) && $empresa->ativo === 'N'; ?>
+                            <tr class="<?php echo $empresa->menus > 0 && !$empresa_inativa ? 'is-ativo' : 'is-inativo' ?>" data-busca="<?php echo html_escape(mb_strtolower($empresa->nome, 'UTF-8')) ?>">
                                 <td>
                                     <span class="lista-nome"><?php echo html_escape($empresa->nome) ?></span>
                                     <?php if ((int) $empresa->id === $empresa_atual) { ?><span class="label label-primary">Selecionada</span><?php } ?>
+                                    <?php if ($empresa_inativa) { ?><span class="label label-default" title="Não entra no login nem aparece no seletor de empresas">Inativa</span><?php } ?>
                                     <div class="lista-detalhe">#<?php echo (int) $empresa->id ?><?php echo $empresa->create_on ? ' · desde ' . date('m/Y', (int) $empresa->create_on) : '' ?></div>
                                 </td>
                                 <td class="text-right"><?php echo number_format((int) $empresa->filiais, 0, ',', '.') ?></td>
@@ -56,6 +58,24 @@ foreach ($empresas as $empresa) {
                                 <td class="text-right"><?php echo $empresa->menus > 0 ? (int) $empresa->menus : '<span class="text-yellow">Nenhuma</span>' ?></td>
                                 <td class="lista-acoes">
                                     <?php if ($can_edit) { echo anchor('empresas/edit/' . (int) $empresa->id, '<i class="fa fa-pencil"></i> Editar', array('class' => 'btn btn-default btn-sm')); } ?>
+                                    <?php if ($can_delete && (int) $empresa->id !== $empresa_atual) {
+                                        $botoes = array();
+                                        if ($empresa_inativa) {
+                                            $botoes[] = array('reativar', 'fa-undo', 'Reativar', 'Reativar a empresa? Os usuários dela voltam a entrar.');
+                                        } elseif ($tem_ativo) {
+                                            $botoes[] = array('inativar', 'fa-ban', 'Inativar', 'Inativar a empresa? Ninguém mais entra nela' . ((int) $empresa->usuarios ? ' (' . (int) $empresa->usuarios . ' usuários ativos)' : '') . ', e quem estiver usando será desconectado.');
+                                        }
+                                        $botoes[] = array('excluir', 'fa-trash', 'Excluir', 'Excluir a empresa de vez? Só é possível se ela ainda não tem uso (filiais, setores, usuários ou dados).');
+                                    ?>
+                                        <div class="btn-group">
+                                            <button type="button" class="btn btn-default btn-sm dropdown-toggle" data-toggle="dropdown" aria-expanded="false" title="Inativar / Excluir"><i class="fa fa-ellipsis-v"></i></button>
+                                            <ul class="dropdown-menu dropdown-menu-right" role="menu">
+                                                <?php foreach ($botoes as $b) { ?>
+                                                    <li><a href="#" class="js-situacao" data-acao="<?php echo $b[0] ?>" data-id="<?php echo (int) $empresa->id ?>" data-confirmar="<?php echo html_escape($b[3]) ?>"><i class="fa <?php echo $b[1] ?><?php echo $b[0] === 'excluir' ? ' text-red' : '' ?>"></i> <?php echo $b[2] ?></a></li>
+                                                <?php } ?>
+                                            </ul>
+                                        </div>
+                                    <?php } ?>
                                 </td>
                             </tr>
                         <?php } ?>
@@ -67,5 +87,24 @@ foreach ($empresas as $empresa) {
     </section>
 </div>
 
+<?php if (!empty($can_delete)) { ?>
+    <?php echo form_open('empresas/situacao', array('id' => 'form-situacao', 'style' => 'display:none;')); ?>
+        <input type="hidden" name="nonce" value="<?php echo html_escape($nonce) ?>">
+        <input type="hidden" name="acao" id="situacao-acao">
+        <input type="hidden" name="id" id="situacao-id">
+    <?php echo form_close(); ?>
+    <script type="text/javascript">
+        $(function() {
+            // Inativar / Reativar / Excluir: confirma e envia por POST.
+            $('#lista-tabela').on('click', '.js-situacao', function(event) {
+                event.preventDefault();
+                if (!window.confirm($(this).data('confirmar'))) { return; }
+                $('#situacao-acao').val($(this).data('acao'));
+                $('#situacao-id').val($(this).data('id'));
+                $('#form-situacao').submit();
+            });
+        });
+    </script>
+<?php } ?>
 <?php $this->load->view('admin/_partials/lista_filtro_local'); ?>
 <?php $this->load->view('admin/_partials/lista_estilos'); ?>

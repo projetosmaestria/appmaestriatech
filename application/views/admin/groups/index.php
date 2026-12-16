@@ -44,10 +44,12 @@ foreach ($groups as $grupo) {
                     </thead>
                     <tbody>
                         <?php foreach ($groups as $grupo) { ?>
-                            <tr class="<?php echo $grupo->telas ? 'is-ativo' : 'is-inativo' ?>" data-busca="<?php echo html_escape(mb_strtolower($grupo->name . ' ' . $grupo->description, 'UTF-8')) ?>">
+                            <?php $grupo_inativo = isset($grupo->ativo) && $grupo->ativo === 'N'; ?>
+                            <tr class="<?php echo $grupo->telas && !$grupo_inativo ? 'is-ativo' : 'is-inativo' ?>" data-busca="<?php echo html_escape(mb_strtolower($grupo->name . ' ' . $grupo->description, 'UTF-8')) ?>">
                                 <td>
                                     <span class="label" style="background: <?php echo html_escape($grupo->bgcolor) ?>;"><?php echo html_escape($grupo->name) ?></span>
                                     <?php if ($grupo->papel) { ?><span class="lista-chip"><?php echo $grupo->papel ?></span><?php } ?>
+                                    <?php if ($grupo_inativo) { ?><span class="label label-default" title="Os membros não recebem as permissões deste grupo">Inativo</span><?php } ?>
                                     <?php if ($grupo->limited) { ?><span class="lista-chip" title="Os membros veem apenas os registros ligados a eles"><i class="fa fa-lock"></i> Limitado</span><?php } ?>
                                     <?php if ($grupo->description !== '') { ?><div class="lista-detalhe"><?php echo html_escape($grupo->description) ?></div><?php } ?>
                                 </td>
@@ -67,6 +69,25 @@ foreach ($groups as $grupo) {
                                     <?php if ($can_edit) { ?>
                                         <?php echo anchor('groups/edit/' . (int) $grupo->id, '<i class="fa fa-pencil"></i> Editar', array('class' => 'btn btn-default btn-sm')); ?>
                                     <?php } ?>
+                                    <?php if ($can_delete) {
+                                        $membros = (int) $grupo->usuarios;
+                                        $botoes = array();
+                                        if ($grupo_inativo) {
+                                            $botoes[] = array('reativar', 'fa-undo', 'Reativar', 'Reativar o grupo? Os membros voltam a ter as permissões dele.');
+                                        } elseif ($tem_ativo) {
+                                            $botoes[] = array('inativar', 'fa-ban', 'Inativar', 'Inativar o grupo? ' . ($membros ? 'Os ' . $membros . ' membros deixam de ter as permissões dele.' : 'Ele não tem membros.'));
+                                        }
+                                        $botoes[] = array('excluir', 'fa-trash', 'Excluir', 'Excluir o grupo de vez? Só é possível sem membros nem outros vínculos.');
+                                    ?>
+                                        <div class="btn-group">
+                                            <button type="button" class="btn btn-default btn-sm dropdown-toggle" data-toggle="dropdown" aria-expanded="false" title="Inativar / Excluir"><i class="fa fa-ellipsis-v"></i></button>
+                                            <ul class="dropdown-menu dropdown-menu-right" role="menu">
+                                                <?php foreach ($botoes as $b) { ?>
+                                                    <li><a href="#" class="js-situacao" data-acao="<?php echo $b[0] ?>" data-id="<?php echo (int) $grupo->id ?>" data-confirmar="<?php echo html_escape($b[3]) ?>"><i class="fa <?php echo $b[1] ?><?php echo $b[0] === 'excluir' ? ' text-red' : '' ?>"></i> <?php echo $b[2] ?></a></li>
+                                                <?php } ?>
+                                            </ul>
+                                        </div>
+                                    <?php } ?>
                                 </td>
                             </tr>
                         <?php } ?>
@@ -78,5 +99,24 @@ foreach ($groups as $grupo) {
     </section>
 </div>
 
+<?php if (!empty($can_delete)) { ?>
+    <?php echo form_open('groups/situacao', array('id' => 'form-situacao', 'style' => 'display:none;')); ?>
+        <input type="hidden" name="nonce" value="<?php echo html_escape($nonce) ?>">
+        <input type="hidden" name="acao" id="situacao-acao">
+        <input type="hidden" name="id" id="situacao-id">
+    <?php echo form_close(); ?>
+    <script type="text/javascript">
+        $(function() {
+            // Inativar / Reativar / Excluir: confirma e envia por POST.
+            $('#lista-tabela').on('click', '.js-situacao', function(event) {
+                event.preventDefault();
+                if (!window.confirm($(this).data('confirmar'))) { return; }
+                $('#situacao-acao').val($(this).data('acao'));
+                $('#situacao-id').val($(this).data('id'));
+                $('#form-situacao').submit();
+            });
+        });
+    </script>
+<?php } ?>
 <?php $this->load->view('admin/_partials/lista_filtro_local'); ?>
 <?php $this->load->view('admin/_partials/lista_estilos'); ?>

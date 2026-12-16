@@ -74,6 +74,34 @@ class MY_Controller extends CI_Controller
 
 class Admin_Controller extends MY_Controller
 {
+    /**
+     * Empresa da sessão inativada (Empresas > Inativar): passa para outra empresa ativa do usuário ou encerra a
+     * sessão. Confere no máximo a cada 60 s por sessão.
+     */
+    private function conferir_empresa_ativa()
+    {
+        $agora = time();
+        if ((int) $this->session->userdata('empresa_ativa_conferida') > $agora - 60) {
+            return;
+        }
+        $this->session->set_userdata('empresa_ativa_conferida', $agora);
+        $this->load->helper('functions');
+        $empresa_id = (int) $this->session->userdata('empresa_id');
+        if ($this->ion_auth_model->empresa_ativa($empresa_id)) {
+            return;
+        }
+        $outra = (int) $this->ion_auth_model->get_empresa_inicial((int) $this->session->userdata('user_id'), 0);
+        if ($outra > 0) {
+            $this->ion_auth->update_session($outra);
+            $this->session->set_flashdata('message', show_alert_warning('A empresa em que você estava foi inativada. Você foi levado para outra empresa sua.'));
+            redirect('/', 'refresh');
+        }
+        // O logout do ion_auth já recria a sessão, onde fica o aviso para a tela de login.
+        $this->ion_auth->logout();
+        $this->session->set_flashdata('message', show_alert_error('A empresa do seu usuário foi inativada. Fale com o administrador da sua empresa.'));
+        redirect('auth/login', 'refresh');
+    }
+
 	public function __construct()
 	{
 		parent::__construct();
@@ -85,6 +113,8 @@ class Admin_Controller extends MY_Controller
         }
         else
         {
+            $this->conferir_empresa_ativa();
+
             /* Load */
             $this->load->config('admin/dp_config');
             $this->load->library('admin/page_title');
@@ -303,7 +333,7 @@ class Admin_Controller extends MY_Controller
             $this->data['menu_sidebar'] = $html_menu;
             if($this->data['admin_prefs']['empresa_sidebar'] == true) {
                 $this->load->model('empresas_model');
-                $this->data['empresas_sidebar'] = $this->empresas_model->get(array('select'=>'empresas.*', 'join'=>array(array('empresas_users','empresas_users.empresa_id=empresas.id')), 'where'=>'empresas_users.user_id = '.$this->session->userdata('user_id'), 'order_by'=>array('empresas.id','des')))->result();
+                $this->data['empresas_sidebar'] = $this->empresas_model->get(array('select'=>'empresas.*', 'join'=>array(array('empresas_users','empresas_users.empresa_id=empresas.id')), 'where'=>'empresas_users.user_id = '.(int) $this->session->userdata('user_id').($this->ion_auth_model->tem_coluna_ativo('empresas') ? " AND empresas.ativo <> 'N'" : ''), 'order_by'=>array('empresas.id','des')))->result();
                 //$this->data['empresas_sidebar'] = $this->ion_auth->get_empresas_user_to_sidebar($this->session->userdata('user_id'))->result();
             }
             $this->data['user_login']  = $this->prefs_model->user_info_login($this->ion_auth->user()->row()->id);

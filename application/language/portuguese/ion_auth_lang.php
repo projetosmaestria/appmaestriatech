@@ -44,6 +44,7 @@ $lang['login_successful']                    = 'Logado com sucesso';
 $lang['login_unsuccessful']                  = 'Login incorreto';
 $lang['login_unsuccessful_not_active']       = 'Conta está inativa';
 $lang['login_unsuccessful_sem_empresa']      = 'Usuário sem empresa vinculada. Peça ao administrador da sua empresa para vincular seu usuário a ela.';
+$lang['login_unsuccessful_empresa_inativa']  = 'A empresa do seu usuário está inativa. Fale com o administrador da sua empresa.';
 $lang['invalid_code']       = 'Código inválido';
 $lang['login_timeout']                       = 'Temporariamente bloqueada. Tente mais tarde.';
 $lang['logout_successful']                   = 'Desconectado com sucesso';

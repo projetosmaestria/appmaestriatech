@@ -1107,6 +1107,16 @@ class Ion_auth_model extends CI_Model
 					return FALSE;
 				}
 
+				// Todas as empresas do usuário estão inativas.
+				if (!$this->get_empresa_inicial($user->id, $user->empresa_id))
+				{
+					$this->clear_login_attempts($identity);
+					$this->trigger_events('post_login_unsuccessful');
+					$this->set_error('login_unsuccessful_empresa_inativa');
+
+					return FALSE;
+				}
+
 				/*if($this->is_password_greater_than_90_days($user))
 				{
 					$this->ion_auth->forgotten_password($identity);
@@ -1563,11 +1573,44 @@ class Ion_auth_model extends CI_Model
 
 		//return $this->db->select($this->tables['users_groups'].'.'.$this->join['groups'].' as id, '.$this->tables['groups'].'.name, '.$this->tables['groups'].'.description')
         /* ADD => , '.$this->tables['groups'].'.bgcolor' */
-		return $this->db->select($this->tables['users_groups'].'.'.$this->join['groups'].' as id, '.$this->tables['groups'].'.name, '.$this->tables['groups'].'.description, '.$this->tables['groups'].'.bgcolor, '.$this->tables['groups'].'.permissoes, '.$this->tables['groups'].'.limited')
+		$this->db->select($this->tables['users_groups'].'.'.$this->join['groups'].' as id, '.$this->tables['groups'].'.name, '.$this->tables['groups'].'.description, '.$this->tables['groups'].'.bgcolor, '.$this->tables['groups'].'.permissoes, '.$this->tables['groups'].'.limited')
 		                ->where($this->tables['users_groups'].'.'.$this->join['users'], $id)
 		                ->where($this->tables['groups'].'.empresa_id', $this->session->userdata('empresa_id'))
-		                ->join($this->tables['groups'], $this->tables['users_groups'].'.'.$this->join['groups'].'='.$this->tables['groups'].'.id')
-		                ->get($this->tables['users_groups']);
+		                ->join($this->tables['groups'], $this->tables['users_groups'].'.'.$this->join['groups'].'='.$this->tables['groups'].'.id');
+		// Grupo inativo (Grupos > Inativar) não dá permissão.
+		if ($this->tem_coluna_ativo($this->tables['groups']))
+		{
+			$this->db->where($this->tables['groups'].'.ativo <>', 'N');
+		}
+		return $this->db->get($this->tables['users_groups']);
+	}
+
+	/**
+	 * A tabela tem a coluna ativo (sql/2026-12-16_groups_empresas_ativo.sql)? Sem ela, tudo conta como ativo.
+	 */
+	public function tem_coluna_ativo($tabela)
+	{
+		static $existe = array();
+		if (!isset($existe[$tabela])) {
+			$existe[$tabela] = $this->db->field_exists('ativo', $tabela);
+		}
+		return $existe[$tabela];
+	}
+
+	/**
+	 * Empresa existe e não está inativa.
+	 */
+	public function empresa_ativa($empresa_id)
+	{
+		$empresa_id = (int) $empresa_id;
+		if ($empresa_id <= 0) {
+			return false;
+		}
+		$this->db->select('id')->where('id', $empresa_id);
+		if ($this->tem_coluna_ativo($this->tables['empresas'])) {
+			$this->db->where('ativo <>', 'N');
+		}
+		return (bool) $this->db->limit(1)->get($this->tables['empresas'])->row();
 	}
 
 	/**
@@ -2971,17 +3014,33 @@ class Ion_auth_model extends CI_Model
 	 **/
 	public function get_empresa_inicial($user_id, $fallback)
 	{
-		if (!$this->has_ultimo_acesso_empresa()) {
+		// Empresa inativa (Empresas > Inativar) nunca é carregada; sem nenhuma ativa, devolve 0.
+		$filtra_ativa = $this->tem_coluna_ativo($this->tables['empresas']);
+		if ($this->has_ultimo_acesso_empresa()) {
+			$this->db->select('eu.empresa_id')
+				->from($this->tables['empresas_users'] . ' eu')
+				->where('eu.user_id', (int) $user_id)
+				->where('eu.ultimo_acesso IS NOT NULL', null, false);
+			if ($filtra_ativa) {
+				$this->db->join($this->tables['empresas'] . ' e', 'e.id = eu.empresa_id')->where('e.ativo <>', 'N');
+			}
+			$row = $this->db->order_by('eu.ultimo_acesso', 'desc')->limit(1)->get()->row();
+			if ($row) {
+				return (int) $row->empresa_id;
+			}
+		}
+		if (!$filtra_ativa || ($fallback && $this->empresa_ativa($fallback))) {
 			return $fallback;
 		}
-		$row = $this->db->select('empresa_id')
-			->where('user_id', (int) $user_id)
-			->where('ultimo_acesso IS NOT NULL', null, false)
-			->order_by('ultimo_acesso', 'desc')
+		$row = $this->db->select('eu.empresa_id')
+			->from($this->tables['empresas_users'] . ' eu')
+			->join($this->tables['empresas'] . ' e', 'e.id = eu.empresa_id')
+			->where('eu.user_id', (int) $user_id)
+			->where('e.ativo <>', 'N')
+			->order_by('eu.empresa_id', 'asc')
 			->limit(1)
-			->get($this->tables['empresas_users'])
-			->row();
-		return $row ? (int) $row->empresa_id : $fallback;
+			->get()->row();
+		return $row ? (int) $row->empresa_id : 0;
 	}
 
 	/**
@@ -3017,6 +3076,10 @@ class Ion_auth_model extends CI_Model
 	 **/
 	public function valida_empresa_usuario($empresa_id)
 	{
+		// Empresa inativa não pode ser escolhida no seletor.
+		if (!$this->empresa_ativa($empresa_id)) {
+			return false;
+		}
 		/*$query = $this->db->select('u.empresa_id')
 			->join($this->tables['unidades'].' u', 'uu.unidade_id = u.id')
           	->where('u.empresa_id', $empresa_id)
