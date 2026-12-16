@@ -758,6 +758,8 @@ function carregar_select_default_chamados(id, select, controller, msg){
         }else{
             $('#dono').html(vazio).show();
         }
+        // Abertura de chamado: o solicitante tem busca (Fastselect) e precisa ser refeita com a lista nova
+        if (typeof window.refazerBuscaSolicitante === 'function') { window.refazerBuscaSolicitante(); }
 
         if(!jQuery.isEmptyObject(data.interessados)){
             var option_multi = '';

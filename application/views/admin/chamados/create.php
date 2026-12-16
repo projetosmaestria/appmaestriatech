@@ -46,6 +46,8 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
     .anexo-list .anexo-nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .anexo-list .anexo-info { color: #888; font-size: 12px; white-space: nowrap; }
     .anexo-list li.is-invalid .anexo-info { color: #a94442; }
+    /* Solicitante com busca dentro do input-group, ao lado do botão de novo solicitante */
+    .input-group > .fstElement { display: table-cell; width: 100%; vertical-align: top; }
     .swal-novo-solicitante { text-align: left; margin-top: 10px; }
     .swal-novo-solicitante .form-group { margin-bottom: 12px; }
     .swal-novo-solicitante label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
@@ -450,6 +452,17 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
 
         var $dono = $('#dono');
 
+        // Solicitante com busca (Fastselect, como responsável e programador). O plugin não acompanha as trocas feitas por código
+        // (lista recarregada ao trocar o cliente, novo solicitante): refaz a busca a partir do select depois delas.
+        function refazerBuscaSolicitante() {
+            if (!$dono.length || !$.fn.fastselect) { return; }
+            var busca = $dono.data('fastselect');
+            if (busca) { busca.destroy(); }
+            $dono.fastselect();
+        }
+        window.refazerBuscaSolicitante = refazerBuscaSolicitante;
+        refazerBuscaSolicitante();
+
         function aplicarMascaraFone($el) {
             if ($.fn.inputmask) {
                 $el.inputmask({
@@ -588,6 +601,7 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
                     $('<option>').val(novo.id).text(novo.nome + ' (' + novo.email + ')').appendTo('#interessados');
                     $('<option>').val(novo.id).text(novo.nome).appendTo($dono);
                     $dono.val(String(novo.id)).trigger('change');
+                    refazerBuscaSolicitante();
                 }
                 if (novo.email_enviado) {
                     Swal.fire({
