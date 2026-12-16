@@ -4,8 +4,13 @@ $ativos = 0;
 $clientes = 0;
 $chamados = 0;
 $aplicacoes = array();
+$contrataveis = 0;
+$moeda = function ($valor) {
+    return 'R$ ' . number_format((float) $valor, 2, ',', '.');
+};
 foreach ($produtos as $produto) {
     if ($produto->status === 'S') { $ativos++; }
+    if ($produto->contratavel === 'S') { $contrataveis++; }
     $clientes += (int) $produto->clientes;
     $chamados += (int) $produto->chamados_90;
     if ($produto->aplicacao !== '') { $aplicacoes[$produto->aplicacao] = true; }
@@ -25,6 +30,9 @@ ksort($aplicacoes);
             <div class="col-md-3 col-sm-6"><a href="#" class="lista-kpi js-status-kpi" data-status=""><span>Produtos</span><strong><?php echo count($produtos) ?></strong><small>cadastrados</small></a></div>
             <div class="col-md-3 col-sm-6"><a href="#" class="lista-kpi js-status-kpi" data-status="S"><span>Ativos</span><strong class="text-green"><?php echo $ativos ?></strong><small>disponíveis para habilitar e abrir chamados</small></a></div>
             <div class="col-md-3 col-sm-6"><div class="lista-kpi"><span>Habilitações vigentes</span><strong><?php echo number_format($clientes, 0, ',', '.') ?></strong><small>clientes usando, somando os produtos</small></div></div>
+            <?php if (!empty($contratacao_ok)) { ?>
+            <div class="col-md-3 col-sm-6"><a href="#" class="lista-kpi js-contratavel-kpi"><span>Contratáveis</span><strong class="text-green"><?php echo $contrataveis ?></strong><small>o cliente pode contratar pela API</small></a></div>
+            <?php } ?>
             <div class="col-md-3 col-sm-6"><div class="lista-kpi"><span>Chamados</span><strong><?php echo number_format($chamados, 0, ',', '.') ?></strong><small>abertos nos últimos 90 dias</small></div></div>
         </div>
 
@@ -40,6 +48,13 @@ ksort($aplicacoes);
                     <option value="S">Ativos</option>
                     <option value="N">Inativos</option>
                 </select>
+                <?php if (!empty($contratacao_ok)) { ?>
+                    <select id="lista-filtro-contratavel" class="form-control lista-filtro">
+                        <option value="">Contratação: todos</option>
+                        <option value="S">Contratáveis pelo cliente</option>
+                        <option value="N">Não contratáveis</option>
+                    </select>
+                <?php } ?>
                 <?php if (count($aplicacoes) > 1) { ?>
                     <select id="lista-filtro-aplicacao" class="form-control lista-filtro">
                         <option value="">Todas as aplicações</option>
@@ -58,13 +73,19 @@ ksort($aplicacoes);
                             <th>Módulos</th>
                             <th>Clientes</th>
                             <th>Chamados (90 dias)</th>
+                            <?php if (!empty($contratacao_ok)) { ?>
+                                <th class="text-right">Licença</th>
+                                <th class="text-right">Manutenção</th>
+                                <th class="text-right">Implantação</th>
+                                <th>Contratável</th>
+                            <?php } ?>
                             <th>Status</th>
                             <th></th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($produtos as $produto) { $ativo = $produto->status === 'S'; ?>
-                            <tr class="<?php echo $ativo ? 'is-ativo' : 'is-inativo' ?>" data-status="<?php echo $produto->status ?>" data-aplicacao="<?php echo html_escape(md5($produto->aplicacao)) ?>" data-busca="<?php echo html_escape(mb_strtolower($produto->nome . ' ' . $produto->aplicacao . ' ' . $produto->descricao, 'UTF-8')) ?>">
+                            <tr class="<?php echo $ativo ? 'is-ativo' : 'is-inativo' ?>" data-status="<?php echo $produto->status ?>" data-contratavel="<?php echo $produto->contratavel === 'S' ? 'S' : 'N' ?>" data-aplicacao="<?php echo html_escape(md5($produto->aplicacao)) ?>" data-busca="<?php echo html_escape(mb_strtolower($produto->nome . ' ' . $produto->aplicacao . ' ' . $produto->descricao, 'UTF-8')) ?>">
                                 <td>
                                     <div class="lista-nome"><?php echo html_escape($produto->nome) ?></div>
                                     <div class="lista-detalhe"><?php echo html_escape($produto->aplicacao) ?></div>
@@ -77,6 +98,12 @@ ksort($aplicacoes);
                                 </td>
                                 <td><?php echo number_format((int) $produto->clientes, 0, ',', '.') ?></td>
                                 <td><?php echo number_format((int) $produto->chamados_90, 0, ',', '.') ?></td>
+                                <?php if (!empty($contratacao_ok)) { ?>
+                                    <td class="text-right text-nowrap"><?php echo $moeda($produto->valor_licenca) ?></td>
+                                    <td class="text-right text-nowrap"><?php echo $moeda($produto->valor_manutencao) ?></td>
+                                    <td class="text-right text-nowrap"><?php echo $moeda($produto->valor_implantacao) ?></td>
+                                    <td><?php echo $produto->contratavel === 'S' ? '<span class="label label-success">Sim</span>' : '<span class="label label-default">Não</span>' ?></td>
+                                <?php } ?>
                                 <td><?php echo $ativo ? '<span class="label label-success">Ativo</span>' : '<span class="label label-default">Inativo</span>' ?></td>
                                 <td class="lista-acoes">
                                     <?php if ($can_edit) { echo anchor('produtos/edit/' . (int) $produto->id, '<i class="fa fa-pencil"></i> Editar', array('class' => 'btn btn-default btn-sm')); } ?>
@@ -99,4 +126,12 @@ ksort($aplicacoes);
 </div>
 
 <?php $this->load->view('admin/_partials/lista_filtro_local'); ?>
+<script type="text/javascript">
+    window.addEventListener('load', function() {
+        $('.js-contratavel-kpi').on('click', function(event) {
+            event.preventDefault();
+            $('#lista-filtro-contratavel').val('S').trigger('change');
+        });
+    });
+</script>
 <?php $this->load->view('admin/_partials/lista_estilos'); ?>

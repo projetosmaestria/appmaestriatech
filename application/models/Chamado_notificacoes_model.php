@@ -24,6 +24,7 @@ class Chamado_notificacoes_model extends CI_Model
         'apontamento' => array('fa-clock-o', '#605ca8'),
         'dialogo' => array('fa-comment', '#3c8dbc'),
         'alteracao' => array('fa-pencil', '#777777'),
+        'contratacao' => array('fa-shopping-cart', '#00a65a'),
     );
 
     private static $pendentes = array();

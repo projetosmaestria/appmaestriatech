@@ -1597,3 +1597,23 @@ if (! function_exists('email_layout_chamado')) {
             '</table></td></tr></table>';
     }
 }
+
+if (!function_exists('valor_decimal_br')) {
+    // "1.234,56" ou "1234.56" -> "1234.56" (duas casas, ponto decimal), pronto para gravar em coluna DECIMAL.
+    function valor_decimal_br($valor)
+    {
+        $valor = trim((string) $valor);
+        if (strpos($valor, ',') !== false) {
+            $valor = str_replace(',', '.', str_replace('.', '', $valor));
+        }
+        return number_format((float) $valor, 2, '.', '');
+    }
+}
+
+if (!function_exists('moeda_br')) {
+    // 1234.5 -> "1.234,50"; vazio/nulo -> "".
+    function moeda_br($valor)
+    {
+        return $valor === null || $valor === '' ? '' : number_format((float) $valor, 2, ',', '.');
+    }
+}

@@ -926,6 +926,9 @@ class Unidades extends Admin_Controller {
             ->where('created_at >=', date('Y-m-d H:i:s', time() - 12 * 3600))->order_by('id', 'DESC')->limit(1)->get('implantacoes_saxweb')->row() : null;
         $this->data['implantacao_andamento'] = $andamento ? (int) $andamento->id : 0;
         $this->data['implantacao_andamento_produto'] = $andamento ? (int) $andamento->produto_id : 0;
+        $this->load->model('contratacao_model');
+        $this->data['contratacao_ok'] = $editando && $pode_ver_token && $this->contratacao_model->disponivel();
+        $this->data['token_contratacao'] = $this->data['contratacao_ok'] ? $this->contratacao_model->token_da_unidade($unidade->id, $this->session->userdata('empresa_id')) : null;
         $this->data['integracoes'] = $integracoes;
         $this->data['caracteristicas'] = $this->unidades_model->get_caracteristicas()->result();
         $this->data['ufs'] = get_uf();
@@ -1026,6 +1029,64 @@ class Unidades extends Admin_Controller {
         ));
 
         $this->output->set_status_header(200)->set_output(json_encode(array('ok' => true, 'token' => $token)));
+    }
+
+    /**
+     * POST unidades/gerar_token_contratacao { unidade_id }
+     * Gera o token de integração da filial para a API de contratação (contratacao/produtos e contratacao/contratar). O token completo
+     * só é devolvido aqui; o banco guarda o hash. Gerar de novo invalida o anterior. Restrito a administradores e desenvolvedores.
+     */
+    public function gerar_token_contratacao()
+    {
+        $unidade_id = $this->token_contratacao_validar();
+        if (!$unidade_id) {
+            return;
+        }
+        $token = $this->contratacao_model->gerar_token($unidade_id, (int) $this->session->userdata('empresa_id'));
+        if ($token === false) {
+            $this->output->set_status_header(500)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Não foi possível gerar um token seguro neste servidor.')));
+            return;
+        }
+        $this->ion_auth->create_auditoria(array('user_id' => (int) $this->session->userdata('user_id'), 'empresa_id' => (int) $this->session->userdata('empresa_id'), 'controlador' => 'unidades', 'metodo' => 'gerar_token_contratacao', 'obs' => 'unidade_id=' . $unidade_id));
+        $this->output->set_status_header(200)->set_output(json_encode(array('ok' => true, 'token' => $token)));
+    }
+
+    // POST unidades/revogar_token_contratacao { unidade_id }
+    public function revogar_token_contratacao()
+    {
+        $unidade_id = $this->token_contratacao_validar();
+        if (!$unidade_id) {
+            return;
+        }
+        $ok = $this->contratacao_model->revogar_token($unidade_id, (int) $this->session->userdata('empresa_id'));
+        $this->ion_auth->create_auditoria(array('user_id' => (int) $this->session->userdata('user_id'), 'empresa_id' => (int) $this->session->userdata('empresa_id'), 'controlador' => 'unidades', 'metodo' => 'revogar_token_contratacao', 'obs' => 'unidade_id=' . $unidade_id));
+        $this->output->set_status_header($ok ? 200 : 404)->set_output(json_encode(array('ok' => (bool) $ok, 'mensagem' => $ok ? 'Token revogado.' : 'Esta filial não tem token.')));
+    }
+
+    // Confere método, permissão e filial da empresa; devolve o id da unidade ou 0 depois de responder o erro.
+    private function token_contratacao_validar()
+    {
+        $this->output->set_content_type('application/json');
+        $this->load->model('contratacao_model');
+        if ($this->input->method() !== 'post') {
+            $this->output->set_status_header(405)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Método não permitido.')));
+            return 0;
+        }
+        if (!$this->pode_gerenciar_token_api()) {
+            $this->output->set_status_header(403)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Apenas administradores e desenvolvedores podem gerenciar o token de contratação.')));
+            return 0;
+        }
+        if (!$this->contratacao_model->disponivel()) {
+            $this->output->set_status_header(503)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Aplique o script sql/2026-12-16_contratacao_produtos.sql no banco.')));
+            return 0;
+        }
+        $unidade_id = (int) $this->input->post('unidade_id');
+        $existe = $unidade_id > 0 && $this->db->where('id', $unidade_id)->where('empresa_id', (int) $this->session->userdata('empresa_id'))->count_all_results('unidades') > 0;
+        if (!$existe) {
+            $this->output->set_status_header(404)->set_output(json_encode(array('ok' => false, 'mensagem' => 'Filial não encontrada.')));
+            return 0;
+        }
+        return $unidade_id;
     }
 
     /**
@@ -1240,6 +1301,62 @@ class Unidades extends Admin_Controller {
         $this->db->where('id', (int) $linha->id)->update('implantacoes_saxweb', $atualiza);
         return $this->resposta_implantacao(200, $saida);
     }
+
+	/**
+	 * POST unidades/consultar_cnpj
+	 * Consulta o CNPJ na Receita Federal (ReceitaWS e, se falhar, BrasilAPI: os mesmos serviços do SAX desktop) para
+	 * preencher o cadastro da filial. Não grava nada. Corpo: cnpj e, na edição, unidade_id (a própria filial não conta
+	 * como duplicada). Respostas: 200 com dados, fonte e aviso (situação cadastral que não é ATIVA); 403 sem permissão;
+	 * 405; 409 CNPJ já cadastrado em outra filial da empresa; 422 CNPJ inválido; 404 não encontrado na Receita;
+	 * 502 os dois serviços fora do ar.
+	 */
+	public function consultar_cnpj()
+	{
+		if ($this->input->method() !== 'post') {
+			return $this->resposta_implantacao(405, array('ok' => false, 'mensagem' => 'Método não permitido.'));
+		}
+		if ( ! $this->ion_auth->logged_in() OR ! ($this->ion_auth->has_permissao('unidades', 'create') OR $this->ion_auth->has_permissao('unidades', 'edit')))
+		{
+			return $this->resposta_implantacao(403, array('ok' => false, 'mensagem' => 'Você não tem permissão para cadastrar filiais.'));
+		}
+
+		$cnpj = preg_replace('/\D/', '', (string) $this->input->post('cnpj'));
+		if (strlen($cnpj) !== 14 OR ! validar_cnpj($cnpj)) {
+			return $this->resposta_implantacao(422, array('ok' => false, 'mensagem' => 'CNPJ inválido. Confira os 14 dígitos.'));
+		}
+
+		// O mesmo CNPJ em outra filial da empresa: avisa antes de preencher (na edição, a própria filial não conta)
+		$unidade_id = (int) $this->input->post('unidade_id');
+		$this->db->select('id, unidade')
+			->where('empresa_id', (int) $this->session->userdata('empresa_id'))
+			->where("REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', '') = " . $this->db->escape($cnpj), null, false);
+		if ($unidade_id > 0) {
+			$this->db->where('id !=', $unidade_id);
+		}
+		$duplicada = $this->db->limit(1)->get('unidades')->row();
+		if ($duplicada) {
+			return $this->resposta_implantacao(409, array(
+				'ok' => false,
+				'mensagem' => 'Este CNPJ já está cadastrado na filial "' . $duplicada->unidade . '".',
+				'duplicada' => array('id' => (int) $duplicada->id, 'nome' => $duplicada->unidade, 'url' => base_url('unidades/edit/' . (int) $duplicada->id)),
+			));
+		}
+
+		$this->load->library('consulta_cnpj');
+		$r = $this->consulta_cnpj->consultar($cnpj);
+		if ( ! $r['ok']) {
+			log_message('error', 'Consulta do CNPJ ' . $cnpj . ' falhou: ' . implode(' | ', $r['detalhes']));
+			return $this->resposta_implantacao($r['status'], array('ok' => false, 'mensagem' => $r['mensagem']));
+		}
+
+		$dados = $r['dados'];
+		$situacao = strtoupper($dados['situacao']);
+		$aviso = '';
+		if ($situacao !== '' AND $situacao !== 'ATIVA') {
+			$aviso = 'Situação cadastral na Receita Federal: ' . $dados['situacao'] . ($dados['motivo_situacao'] !== '' ? ' (' . $dados['motivo_situacao'] . ')' : '') . '.';
+		}
+		return $this->resposta_implantacao(200, array('ok' => true, 'fonte' => $r['fonte'], 'dados' => $dados, 'aviso' => $aviso));
+	}
 
 	public function buscar_endereco() {
 		$retorno = $this->curl->get('app.xkeysti.com.br/api/v1/getEnderecoByCep?cep='.$this->input->post('cep'));

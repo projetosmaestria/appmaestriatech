@@ -55,8 +55,17 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                             </div>
                         </div>
                         <div class="row js-pj" <?php echo $pj ? '' : 'style="display:none;"' ?>>
-                            <div class="col-sm-4 form-group<?php echo $erro('cnpj') ?>"><?php echo $campo('cnpj', 'CNPJ', true, 'maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00"') ?></div>
-                            <div class="col-sm-8 form-group<?php echo $erro('razao_social') ?>"><?php echo $campo('razao_social', 'Razão social', true, 'maxlength="80"') ?></div>
+                            <div class="col-sm-5 form-group<?php echo $erro('cnpj') ?>">
+                                <label for="cnpj">CNPJ <span class="text-red">*</span></label>
+                                <div class="input-group">
+                                    <input type="text" id="cnpj" name="cnpj" class="form-control" value="<?php echo html_escape($valores['cnpj']) ?>" maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00">
+                                    <span class="input-group-btn">
+                                        <button type="button" class="btn btn-default" id="btn-consultar-cnpj" title="Preencher os dados pela Receita Federal"><i class="fa fa-search"></i> Consultar</button>
+                                    </span>
+                                </div>
+                                <p class="help-block" id="cnpj-status"></p>
+                            </div>
+                            <div class="col-sm-7 form-group<?php echo $erro('razao_social') ?>"><?php echo $campo('razao_social', 'Razão social', true, 'maxlength="80"') ?></div>
                             <div class="col-sm-8 form-group<?php echo $erro('fantasia') ?>"><?php echo $campo('fantasia', 'Nome fantasia', true, 'maxlength="150"') ?><p class="help-block">É o nome que aparece nas telas e nos chamados.</p></div>
                         </div>
                         <div class="row js-pf" <?php echo $pj ? 'style="display:none;"' : '' ?>>
@@ -195,6 +204,30 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                             <?php } ?>
                         </div>
                     </div>
+                    <?php if (!empty($contratacao_ok)) { ?>
+                        <div class="box box-primary" id="box-token-contratacao">
+                            <div class="box-header with-border">
+                                <h3 class="box-title"><span class="step-number">5</span>Token de contratação de produtos</h3>
+                                <span class="box-subtitle">Chave da filial para a API de produtos e contratação (<code>contratacao/produtos</code> e <code>contratacao/contratar</code>). O sistema do cliente a envia com o CNPJ desta filial.</span>
+                            </div>
+                            <div class="box-body">
+                                <p id="token-contratacao-situacao" class="text-muted" style="margin-top: 0;">
+                                    <?php if ($token_contratacao) { ?>
+                                        <span class="label label-success">Ativo</span> começa com <code><?php echo html_escape($token_contratacao->prefixo) ?>…</code>, gerado em <?php echo html_escape(date('d/m/Y H:i', strtotime($token_contratacao->gerado_em))) ?>.
+                                    <?php } else { ?>
+                                        <span class="label label-default">Sem token</span> a filial ainda não pode consultar nem contratar produtos pela API.
+                                    <?php } ?>
+                                </p>
+                                <div class="input-group" id="token-contratacao-novo" style="display: none; margin-bottom: 10px;">
+                                    <input type="text" class="form-control" id="token-contratacao-campo" readonly autocomplete="off">
+                                    <span class="input-group-btn"><button type="button" class="btn btn-default" id="btn-copiar-token-contratacao" title="Copiar token"><i class="fa fa-copy"></i> Copiar</button></span>
+                                </div>
+                                <p id="token-contratacao-aviso" class="text-green" style="display: none;"><i class="fa fa-key"></i> Token gerado. Copie agora: por segurança, ele não será mostrado de novo.</p>
+                                <button type="button" class="btn btn-primary" id="btn-gerar-token-contratacao" data-unidade="<?php echo (int) $unidade->id ?>"><i class="fa fa-key"></i> <?php echo $token_contratacao ? 'Gerar novo token' : 'Gerar token' ?></button>
+                                <button type="button" class="btn btn-default" id="btn-revogar-token-contratacao" data-unidade="<?php echo (int) $unidade->id ?>" <?php echo $token_contratacao ? '' : 'style="display:none;"' ?>><i class="fa fa-ban"></i> Revogar</button>
+                            </div>
+                        </div>
+                    <?php } ?>
                 <?php } ?>
             </div>
 
@@ -273,64 +306,133 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                     if (item.cidade_nome) { $('#cidade').val(item.cidade_nome); }
                     if (item.uf) { $('#uf').val(item.uf); }
                     $('#cep-status').text('');
-                    // Geração e cópia do token da API na aba Dados do APP / API (somente admin e desenvolvedor).
-        form.on('click', '.js-gerar-token-api', function() {
-            var btn = $(this);
-            var grupo = btn.closest('.input-group');
-            var input = grupo.find('.js-token-api-input');
-            var btnCopiar = grupo.find('.js-copiar-token-api');
-            if ($.trim(input.val()) !== '' && !window.confirm('Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) {
-                return;
-            }
-            var textoOriginal = btn.html();
-            btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i>');
-            $.post('<?php echo base_url('unidades/gerar_token_api') ?>', {
-                unidade_id: btn.data('unidade'),
-                produto_id: btn.data('produto')
-            }, null, 'json')
-                .done(function(res) {
-                    if (res && res.ok && res.token) {
-                        input.val(res.token);
-                        btnCopiar.prop('disabled', false);
-                        btn.html('<i class="fa fa-key"></i> Regenerar').attr('title', 'Gerar novo token (invalida o anterior)');
-                    } else {
-                        alert((res && res.mensagem) || 'Não foi possível gerar o token.');
-                        btn.html(textoOriginal);
-                    }
-                })
-                .fail(function(xhr) {
-                    var msg = 'Não foi possível gerar o token.';
-                    if (xhr && xhr.responseJSON && xhr.responseJSON.mensagem) { msg = xhr.responseJSON.mensagem; }
-                    alert(msg);
-                    btn.html(textoOriginal);
-                })
-                .always(function() {
-                    btn.prop('disabled', false);
-                });
-        });
-
-        form.on('click', '.js-copiar-token-api', function() {
-            var btn = $(this);
-            var valor = $.trim(btn.closest('.input-group').find('.js-token-api-input').val());
-            if (!valor) { return; }
-            var confirmar = function() {
-                var html = btn.html();
-                btn.html('<i class="fa fa-check text-green"></i>');
-                setTimeout(function() { btn.html(html); }, 1500);
-            };
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(valor).then(confirmar);
-            } else {
-                var el = btn.closest('.input-group').find('.js-token-api-input')[0];
-                el.select();
-                try { document.execCommand('copy'); confirmar(); } catch (e) {}
-            }
-        });
-
-        atualizar();
+                    atualizar();
                     $('#numero').focus();
                 })
                 .fail(function() { $('#cep-status').text('Não foi possível buscar o CEP; preencha o endereço.'); });
+        });
+
+        // Consulta o CNPJ na Receita Federal (unidades/consultar_cnpj: ReceitaWS e, se falhar, BrasilAPI, como no SAX) e preenche o cadastro.
+        var unidadeId = <?php echo $editando ? (int) $unidade->id : 0 ?>;
+        var ultimoCnpj = '';
+        // [id do campo no formulário, chave na resposta, rótulo]
+        var camposCnpj = [
+            ['razao_social', 'razao_social', 'Razão social'], ['fantasia', 'fantasia', 'Nome fantasia'],
+            ['telefone1', 'telefone', 'Telefone'], ['email', 'email', 'E-mail'],
+            ['cep', 'cep', 'CEP'], ['logradouro', 'logradouro', 'Logradouro'], ['numero', 'numero', 'Número'],
+            ['bairro', 'bairro', 'Bairro'], ['cidade', 'cidade', 'Cidade'], ['uf', 'uf', 'UF']
+        ];
+
+        function statusCnpj(cor, texto, link) {
+            var el = $('#cnpj-status').removeClass('text-green text-yellow text-red').text(texto || '');
+            if (cor) { el.addClass('text-' + cor); }
+            if (link) { el.append(' ').append($('<a>').attr('href', link.url).text(link.texto)); }
+        }
+
+        function cnpjFormatado(valor) {
+            var d = String(valor || '').replace(/\D/g, '');
+            return d.length === 14 ? d.substr(0, 2) + '.' + d.substr(2, 3) + '.' + d.substr(5, 3) + '/' + d.substr(8, 4) + '-' + d.substr(12, 2) : d;
+        }
+
+        function preencherPeloCnpj(res) {
+            var d = res.dados, conflitos = [];
+            // Campo vazio é preenchido direto; o que já tem outro conteúdo só é trocado se a pessoa confirmar
+            $.each(camposCnpj, function(i, c) {
+                var novo = $.trim(d[c[1]]), atual = $.trim($('#' + c[0]).val());
+                if (novo && atual && atual.toUpperCase() !== novo.toUpperCase()) { conflitos.push(c[2]); }
+            });
+            var substituir = conflitos.length > 0 && window.confirm('Substituir os dados já preenchidos (' + conflitos.join(', ') + ') pelos da Receita Federal?');
+            $.each(camposCnpj, function(i, c) {
+                var novo = $.trim(d[c[1]]), campo = $('#' + c[0]);
+                if (novo && (substituir || $.trim(campo.val()) === '')) { campo.val(novo); }
+            });
+            $('#cnpj').val(cnpjFormatado(d.cnpj));
+            // O endereço já veio da Receita: a busca pelo CEP, ao sair do campo, não deve sobrescrevê-lo
+            ultimoCep = String(d.cep || '').replace(/\D/g, '');
+            atualizar();
+            var origem = 'Dados preenchidos pela Receita Federal (' + res.fonte + ').';
+            if (res.aviso) {
+                statusCnpj('yellow', res.aviso + ' ' + origem);
+            } else {
+                statusCnpj('green', origem + ' Situação cadastral: ' + (d.situacao || 'não informada') + '.');
+            }
+        }
+
+        function consultarCnpj(automatica) {
+            var botao = $('#btn-consultar-cnpj');
+            if (botao.prop('disabled')) { return; }
+            var digitos = $('#cnpj').val().replace(/\D/g, '');
+            if (digitos.length !== 14) {
+                if (!automatica) { statusCnpj('red', 'Informe os 14 dígitos do CNPJ para consultar.'); }
+                return;
+            }
+            if (automatica && digitos === ultimoCnpj) { return; }
+            ultimoCnpj = digitos;
+            botao.prop('disabled', true).find('i').attr('class', 'fa fa-spinner fa-spin');
+            statusCnpj('', 'Consultando a Receita Federal...');
+            $.post('<?php echo base_url('unidades/consultar_cnpj') ?>', {cnpj: digitos, unidade_id: unidadeId}, null, 'json')
+                .done(function(res) {
+                    if (res && res.ok && res.dados) { preencherPeloCnpj(res); } else { statusCnpj('red', 'Não foi possível consultar o CNPJ; preencha os dados manualmente.'); }
+                })
+                .fail(function(xhr) {
+                    var r = xhr.responseJSON || {};
+                    ultimoCnpj = '';
+                    var link = r.duplicada ? {url: r.duplicada.url, texto: 'Abrir a filial'} : null;
+                    statusCnpj(xhr.status === 409 ? 'yellow' : 'red', r.mensagem || 'Não foi possível consultar o CNPJ agora; preencha os dados manualmente.', link);
+                })
+                .always(function() {
+                    botao.prop('disabled', false).find('i').attr('class', 'fa fa-search');
+                });
+        }
+
+        $('#btn-consultar-cnpj').on('click', function() { consultarCnpj(false); });
+        // Enter no campo consulta, em vez de enviar o formulário inteiro
+        $('#cnpj').on('keydown', function(e) { if (e.which === 13) { e.preventDefault(); consultarCnpj(false); } });
+        // Ao sair do campo, consulta sozinho enquanto a razão social está vazia (cadastro novo)
+        $('#cnpj').on('blur', function() { if ($.trim($('#razao_social').val()) === '') { consultarCnpj(true); } });
+
+        // Token de contratação de produtos da filial (somente admin e desenvolvedor): o completo aparece só ao gerar.
+        function tokenContratacao(url, btn, aoConcluir) {
+            var original = btn.html();
+            btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i>');
+            $.post(url, {unidade_id: btn.data('unidade')}, null, 'json')
+                .done(aoConcluir)
+                .fail(function(xhr) { alert((xhr && xhr.responseJSON && xhr.responseJSON.mensagem) || 'Não foi possível concluir a operação.'); })
+                .always(function() { btn.prop('disabled', false); if (btn.find('.fa-spin').length) { btn.html(original); } });
+        }
+        $('#btn-gerar-token-contratacao').on('click', function() {
+            var btn = $(this);
+            if ($('#btn-revogar-token-contratacao').is(':visible') && !window.confirm('Já existe um token para esta filial. Gerar um novo invalida o anterior na hora. Continuar?')) { return; }
+            tokenContratacao('<?php echo base_url('unidades/gerar_token_contratacao') ?>', btn, function(res) {
+                if (res && res.ok && res.token) {
+                    $('#token-contratacao-campo').val(res.token);
+                    $('#token-contratacao-novo, #token-contratacao-aviso').show();
+                    $('#token-contratacao-situacao').html('<span class="label label-success">Ativo</span> token novo gerado agora.');
+                    $('#btn-revogar-token-contratacao').show();
+                    btn.html('<i class="fa fa-key"></i> Gerar novo token');
+                } else {
+                    alert((res && res.mensagem) || 'Não foi possível gerar o token.');
+                }
+            });
+        });
+        $('#btn-revogar-token-contratacao').on('click', function() {
+            var btn = $(this);
+            if (!window.confirm('Revogar o token de contratação? O sistema do cliente perde o acesso à API na hora.')) { return; }
+            tokenContratacao('<?php echo base_url('unidades/revogar_token_contratacao') ?>', btn, function(res) {
+                if (res && res.ok) {
+                    $('#token-contratacao-novo, #token-contratacao-aviso').hide();
+                    $('#token-contratacao-campo').val('');
+                    $('#token-contratacao-situacao').html('<span class="label label-default">Sem token</span> a filial não pode mais consultar nem contratar produtos pela API.');
+                    btn.hide();
+                    $('#btn-gerar-token-contratacao').html('<i class="fa fa-key"></i> Gerar token');
+                }
+            });
+        });
+        $('#btn-copiar-token-contratacao').on('click', function() {
+            var campo = document.getElementById('token-contratacao-campo');
+            campo.select();
+            if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(campo.value); } else { document.execCommand('copy'); }
+            $(this).find('i').attr('class', 'fa fa-check');
         });
 
         // Geração e cópia do token da API na aba Dados do APP / API (somente admin e desenvolvedor).
