@@ -1013,6 +1013,13 @@ class Unidades extends Admin_Controller {
             return;
         }
 
+        // Produto com base própria (Produtos > "Permite instalar o sistema"): o token é gerado pela API no banco do cliente
+        // (<prefixo>_principal.parametro_api_sax, ativo e com tudo liberado), sem o desktop, e a habilitação guarda token, prefixo e IP.
+        if (in_array($produto_id, $this->produtos_instalaveis(), true)) {
+            $this->token_api_na_base($habilitacao, $unidade_id);
+            return;
+        }
+
         $bytes = false;
         if (function_exists('random_bytes')) {
             try { $bytes = random_bytes(24); } catch (Exception $e) { $bytes = false; }
@@ -1037,6 +1044,55 @@ class Unidades extends Admin_Controller {
         ));
 
         $this->output->set_status_header(200)->set_output(json_encode(array('ok' => true, 'token' => $token)));
+    }
+
+    /** Parte de gerar_token_api para produto com base própria: chama POST /implantacao/token da API e grava na habilitação. */
+    private function token_api_na_base($habilitacao, $unidade_id)
+    {
+        $prefixo = trim((string) $this->input->post('prefixo'));
+        $ip = trim((string) $this->input->post('ip'));
+        $erros = array();
+        if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{1,39}$/', $prefixo)) { $erros[] = 'Preencha o prefixo do banco (letras, números e _, começando por letra).'; }
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) { $erros[] = 'Preencha o IP do servidor de banco: o token é gravado no banco do cliente.'; }
+        if ($erros) {
+            $this->output->set_status_header(422)->set_output(json_encode(array('ok' => false, 'mensagem' => implode(' ', $erros))));
+            return;
+        }
+
+        $this->load->library('implantacao_saxweb');
+        $r = $this->implantacao_saxweb->gerar_token($prefixo, $ip);
+        if ($r['erro'] !== '') {
+            $this->output->set_status_header(422)->set_output(json_encode(array('ok' => false, 'mensagem' => $r['erro'])));
+            return;
+        }
+        if ($r['status'] !== 201 || empty($r['corpo']['token'])) {
+            $mensagem_api = isset($r['corpo']['message']) ? $r['corpo']['message'] : '';
+            $mapa = array(
+                401 => 'A API recusou o segredo de implantação deste portal. Confira IMPLANTACAO_SAXWEB_TOKEN.',
+                403 => $mensagem_api ?: 'O servidor de banco informado não está liberado na API (IMPLANTACAO_SERVIDORES).',
+                404 => $mensagem_api ?: 'O banco desse prefixo não existe no servidor informado.',
+                422 => $mensagem_api ?: 'A API recusou os dados.',
+                429 => 'A API bloqueou temporariamente este portal (muitas tentativas).',
+                502 => $mensagem_api ?: 'A API não conseguiu conectar no servidor de banco.',
+                503 => $mensagem_api ?: 'A geração de token está desligada na API (IMPLANTACAO_TOKEN).',
+            );
+            $mensagem = isset($mapa[$r['status']]) ? $mapa[$r['status']] : 'A API respondeu com erro (' . $r['status'] . ').';
+            $this->output->set_status_header(in_array($r['status'], array(403, 404, 422), true) ? $r['status'] : 422)->set_output(json_encode(array('ok' => false, 'mensagem' => $mensagem)));
+            return;
+        }
+
+        $token = (string) $r['corpo']['token'];
+        $this->db->where('id', (int) $habilitacao->id)->update('habilitacoes_produto', array(
+            'token_api' => $token,
+            'prefixo_banco' => substr($prefixo, 0, 50),
+            'ip_servidor' => substr($ip, 0, 45),
+            'data_atualizacao' => date('Y-m-d H:i:s'),
+            'atualizado_por' => (int) $this->session->userdata('user_id') ?: null,
+        ));
+        // Sem o token na auditoria: só o prefixo e o servidor
+        $this->ion_auth->create_auditoria(array('user_id' => (int) $this->session->userdata('user_id'), 'empresa_id' => (int) $this->session->userdata('empresa_id'), 'controlador' => 'unidades', 'metodo' => 'gerar_token_api',
+            'obs' => 'Token da API gerado no banco do cliente para a filial ' . (int) $unidade_id . ' (prefixo ' . $prefixo . ', servidor ' . $ip . ').'));
+        $this->output->set_status_header(200)->set_output(json_encode(array('ok' => true, 'token' => $token, 'prefixo' => $prefixo, 'ip' => $ip)));
     }
 
     /**

@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
- * Cliente da rota de implantação do saxweb-api (POST /implantacao e GET /implantacao/:id).
+ * Cliente da rota de implantação do saxweb-api (POST /implantacao, GET /implantacao/:id e POST /implantacao/token).
  * Autentica com o segredo de serviço no header x-implantacao-token. Nunca registra o corpo enviado (leva a senha do supervisor).
  */
 class Implantacao_saxweb {
@@ -27,6 +27,15 @@ class Implantacao_saxweb {
     public function iniciar(array $dados)
     {
         return $this->chamar('POST', '/implantacao', $dados);
+    }
+
+    /**
+     * Token da API do SAX Web para um cliente que já tem base (o que antes só o desktop fazia em Parâmetros da API): a API
+     * grava em <prefixo>_principal.parametro_api_sax um token ativo e com tudo liberado e devolve { prefixo, ip, token } (201).
+     */
+    public function gerar_token($prefixo, $ip)
+    {
+        return $this->chamar('POST', '/implantacao/token', array('prefixo' => (string) $prefixo, 'ip' => (string) $ip));
     }
 
     /** Andamento da implantação (id devolvido por iniciar). */

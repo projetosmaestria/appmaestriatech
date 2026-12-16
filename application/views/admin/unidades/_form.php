@@ -179,7 +179,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                                                             <input type="text" name="produtos_app[<?php echo (int) $produto->id_produto ?>][token_api]" value="<?php echo html_escape($produto->token_api) ?>" class="form-control js-token-api-input" autocomplete="off" placeholder="Clique em Gerar" <?php echo $bloqueado ? 'disabled' : '' ?>>
                                                             <span class="input-group-btn">
                                                                 <button type="button" class="btn btn-default js-copiar-token-api" title="Copiar token" <?php echo $tem_token ? '' : 'disabled' ?>><i class="fa fa-copy"></i></button>
-                                                                <button type="button" class="btn btn-primary js-gerar-token-api" data-unidade="<?php echo (int) $unidade->id ?>" data-produto="<?php echo (int) $produto->id_produto ?>" title="<?php echo $tem_token ? 'Gerar novo token (invalida o anterior)' : 'Gerar token da API' ?>" <?php echo $bloqueado ? 'disabled' : '' ?>>
+                                                                <button type="button" class="btn btn-primary js-gerar-token-api" data-unidade="<?php echo (int) $unidade->id ?>" data-produto="<?php echo (int) $produto->id_produto ?>" data-base="<?php echo $instala ? '1' : '0' ?>" title="<?php echo $tem_token ? 'Gerar novo token (invalida o anterior)' : 'Gerar token da API' ?>" <?php echo $bloqueado ? 'disabled' : '' ?>>
                                                                     <i class="fa fa-key"></i> <?php echo $tem_token ? 'Regenerar' : 'Gerar' ?>
                                                                 </button>
                                                             </span>
@@ -450,14 +450,27 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
             var grupo = btn.closest('.input-group');
             var input = grupo.find('.js-token-api-input');
             var btnCopiar = grupo.find('.js-copiar-token-api');
-            if ($.trim(input.val()) !== '' && !window.confirm('Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) {
+            // Produto com base própria: o token é gravado no banco do cliente pela API (prefixo e IP da mesma linha), já liberado.
+            var linha = btn.closest('tr');
+            var naBase = String(btn.data('base')) === '1';
+            var prefixo = $.trim(linha.find('input[name$="[prefixo_banco]"]').val() || '');
+            var ip = $.trim(linha.find('input[name$="[ip_servidor]"]').val() || '');
+            if (naBase && (!prefixo || !ip)) {
+                alert('Preencha o prefixo do banco e o IP do servidor desta linha: o token é gravado no banco do cliente, ativo e com tudo liberado.');
+                return;
+            }
+            if ($.trim(input.val()) !== '' && !window.confirm(naBase
+                ? 'Já existe um token cadastrado para esta unidade. O novo passa a valer no sistema; o anterior continua no banco do cliente. Deseja continuar?'
+                : 'Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) {
                 return;
             }
             var textoOriginal = btn.html();
             btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i>');
             $.post('<?php echo base_url('unidades/gerar_token_api') ?>', {
                 unidade_id: btn.data('unidade'),
-                produto_id: btn.data('produto')
+                produto_id: btn.data('produto'),
+                prefixo: prefixo,
+                ip: ip
             }, null, 'json')
                 .done(function(res) {
                     if (res && res.ok && res.token) {
