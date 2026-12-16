@@ -44,6 +44,10 @@ class Users extends Admin_Controller {
                 'pendente' => $this->ion_auth_model->usuarios_lista_total(array_merge($base, array('status' => 'pendente'))),
             );
             $this->data['can_create'] = $this->ion_auth->has_permissao('users', 'create');
+            // Admin: filtro "Sem unidade" para quem está na empresa (empresas_users) sem unidade dela e some da lista.
+            if ($this->ion_auth->is_admin()) {
+                $this->data['total_sem_unidade'] = $this->ion_auth_model->usuarios_lista_total(array('sem_unidade' => true));
+            }
 
             /* Load Template */
             $this->template->admin_render('admin/users/index', $this->data);
@@ -498,6 +502,11 @@ class Users extends Admin_Controller {
 				elseif($this->ion_auth->check_login($user->email, $this->input->post('password'))) {
                     $this->data['message'] = show_alert_error("A nova senha deverá ser diferente da antiga.");
                 }
+
+				// Sem empresa o usuário não consegue entrar: exige ao menos uma (marcada aqui ou de outra empresa que o logado não vê).
+				elseif (!$this->ficara_com_empresa($id, $empresas_user_array)) {
+					$this->data['message'] = show_alert_error("Vincule o usuário a pelo menos uma empresa. Sem empresa vinculada ele não consegue entrar no sistema.");
+				}
 
                 else {
 					$data = array(
@@ -1381,6 +1390,20 @@ class Users extends Admin_Controller {
 			&& ($this->ion_auth->has_permissao('users', 'activate') || $this->pode_ativar_usuario());
 	}
 
+	/** Depois de salvar a edição, o usuário continua com pelo menos uma empresa em empresas_users. */
+	private function ficara_com_empresa($user_id, $empresas_user_array)
+	{
+		$permitidas = array_map('intval', (array) $empresas_user_array);
+		if (array_intersect(array_map('intval', array_keys(array_filter((array) $this->input->post('active')))), $permitidas)) {
+			return true;
+		}
+		$this->db->from('empresas_users')->where('user_id', (int) $user_id);
+		if ($permitidas) {
+			$this->db->where_not_in('empresa_id', $permitidas);
+		}
+		return $this->db->count_all_results() > 0;
+	}
+
 	/** O usuário tem unidade na empresa da sessão (o mesmo escopo da listagem). */
 	private function usuario_da_empresa($user_id)
 	{
@@ -1512,6 +1535,7 @@ class Users extends Admin_Controller {
 		$filtros = array(
 			'unidades' => array_keys($unidades),
 			'unidade' => isset($unidades[$unidade]) ? $unidade : 0,
+			'sem_unidade' => $this->input->post('unidade') === 'sem' && $this->ion_auth->is_admin(),
 			'grupo' => in_array($grupo, $grupos_empresa, true) ? $grupo : 0,
 			'status' => $status,
 			'q' => trim((string) $this->input->post('q')),
@@ -1911,89 +1935,71 @@ class Users extends Admin_Controller {
         }
     }
 	
+	/** Usuários ativos (tela index_ativos): a mesma consulta da listagem, com o status fixo em ativo. */
 	public function server_side_ativos() {
-		$columns = array( 
-            0 =>'id', 
-            1 =>'first_name', 
-            2 =>'last_name',
-            3=> 'email',
-            4=> 'groups',
-            5=> 'status',
-            6=> 'actions'
-        );
+		$this->output->set_content_type('application/json');
+		if (!$this->ion_auth->logged_in() || !$this->ion_auth->has_permissao('users', 'index_ativos')) {
+			$this->output->set_status_header(403)->set_output(json_encode(array('data' => array(), 'recordsTotal' => 0, 'recordsFiltered' => 0)));
+			return;
+		}
 
-		$limit = $this->input->post('length');
-        $start = $this->input->post('start');
-        $order = $columns[$this->input->post('order')[0]['column']];
-        $dir = $this->input->post('order')[0]['dir'];
-  
-        $totalData = $this->ion_auth->allserver_side_count_ativos();
-            
-        $totalFiltered = $totalData; 
-            
-        if(empty($this->input->post('search')['value']))
-        {            
-            $posts = $this->ion_auth->allserver_side_ativos($limit,$start,$order,$dir);
-        }
-        else {
-            $search = $this->input->post('search')['value']; 
+		$unidades = array_keys($this->ion_auth_model->unidades_visiveis_usuarios());
+		$busca = $this->input->post('search');
+		$filtros = array(
+			'unidades' => $unidades,
+			'status' => 'ativo',
+			'q' => is_array($busca) && isset($busca['value']) ? trim((string) $busca['value']) : '',
+		);
+		$colunas = array(0 => 'id', 1 => 'nome', 2 => 'nome', 3 => 'nome', 4 => 'nome', 5 => 'status', 6 => 'nome');
+		$ordem = $this->input->post('order');
+		$coluna = isset($ordem[0]['column'], $colunas[(int) $ordem[0]['column']]) ? $colunas[(int) $ordem[0]['column']] : 'nome';
+		$direcao = isset($ordem[0]['dir']) && $ordem[0]['dir'] === 'desc' ? 'desc' : 'asc';
 
-            $posts =  $this->ion_auth->server_side_search_ativos($limit,$start,$search,$order,$dir);
+		$total = $this->ion_auth_model->usuarios_lista_total(array('unidades' => $unidades, 'status' => 'ativo'));
+		$filtrados = $filtros['q'] !== '' ? $this->ion_auth_model->usuarios_lista_total($filtros) : $total;
+		$usuarios = $this->ion_auth_model->usuarios_lista($filtros, $this->input->post('length'), $this->input->post('start'), $coluna, $direcao);
+		$grupos = $this->ion_auth_model->grupos_dos_usuarios(array_map(function ($u) { return (int) $u->id; }, $usuarios));
+		$pode_desativar = $this->ion_auth->has_permissao('users', 'deactivate');
+		$logado_id = (int) $this->session->userdata('user_id');
 
-            $totalFiltered = $this->ion_auth->server_side_search_count_ativos($search);
-        }
+		$data = array();
+		foreach ($usuarios as $u) {
+			$id = (int) $u->id;
+			$etiquetas = '';
+			if (isset($grupos[$id])) {
+				foreach ($grupos[$id] as $g) {
+					$etiquetas .= anchor('groups/edit/' . (int) $g->id, '<span class="label" style="background:' . (preg_match('/^#[0-9a-fA-F]{3,6}$/', (string) $g->bgcolor) ? $g->bgcolor : '#607d8b') . ';">' . html_escape($g->name) . '</span>') . ' ';
+				}
+			}
+			$selo = '<span class="label label-success">' . lang('users_active') . '</span>';
+			$acoes = '<div class="btn-group btn-orders-all"><button type="button" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-expanded="true"><i class="fa fa-ellipsis-v" aria-hidden="true"></i></button><ul class="dropdown-menu" role="menu">' .
+				'<li>' . anchor('users/edit/' . $id, '<i class="fa fa-edit"></i>' . lang('actions_edit')) . '</li>' .
+				'<li>' . anchor('users/profile/' . $id, '<i class="fa fa-eye"></i>' . lang('actions_see')) . '</li>' .
+				'<li>' . anchor('users/historico/' . $id, '<i class="fa fa-history"></i>' . lang('actions_historico')) . '</li>';
+			if ($this->ion_auth->is_vendedor($id)) {
+				$acoes .= '<li>' . anchor('users/condicoes/' . $id, '<i class="fa fa-credit-card"></i>' . lang('condicoes')) . '</li>';
+			}
+			$acoes .= '</ul></div>';
 
-        $data = array();
-        if(!empty($posts))
-        {
-            foreach ($posts as $post)
-            {
-            	$groups = "";
-            	foreach ($this->ion_auth->get_users_groups($post->user_id)->result() as $group) {
-            		$groups .= anchor('groups/edit/'.$group->id, '<span class="label" style="background:'.$group->bgcolor.';">'.htmlspecialchars($group->name, ENT_QUOTES, 'UTF-8').'</span>');
-            	}
-                $nestedData[0] = $post->id;
-                $nestedData[1] = $post->first_name;
-                $nestedData[2] = $post->last_name;
-                $nestedData[3] = $post->email;
-                $nestedData[4] = $groups;
-                $nestedData[5] = ($post->active) ? '<a href="'.base_url('users/deactivate/'.$post->user_id).'"><span class="label label-success">'.lang('users_active').'</span></a>' : '<a href="'.base_url('users/activate/'.$post->user_id).'"><span class="label label-default">'.lang('users_inactive').'</span></a>';
-                
-                $actions = '<div class="btn-group btn-orders-all"><button type="button" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-expanded="true"><i class="fa fa-ellipsis-v" aria-hidden="true"></i></i></button>
-                    <ul class="dropdown-menu" role="menu">';
+			$data[] = array(
+				$id,
+				html_escape($u->first_name),
+				html_escape($u->last_name),
+				html_escape($u->email),
+				$etiquetas,
+				($pode_desativar && $id !== $logado_id) ? '<a href="' . base_url('users/deactivate/' . $id) . '" title="Clique para desativar">' . $selo . '</a>' : $selo,
+				$acoes,
+			);
+		}
 
-            	$actions .= '<li>'.anchor('users/edit/'.$post->user_id, '<i class="fa fa-edit"></i>'.lang('actions_edit'), array('title'=>lang('actions_edit'))).'</li>';
-            	$actions .= '<li>'.anchor('users/profile/'.$post->user_id, '<i class="fa fa-eye"></i>'.lang('actions_see'), array('title'=>lang('actions_see'))).'</li>';
-            	if($post->activation_code != "" && $post->active == 0) {
-                	$actions .= '<li>'.anchor('users/enviar_email/'.$post->user_id, '<i class="fa fa-envelope"></i>'.lang('actions_send_email'), array('title'=>lang('actions_send_email'))).'</li>';
-            	}
-            	if($post->first_name == "" && $post->last_name == "" && $post->active == 0) {
-                	$actions .= '<li>'.anchor('users/delete/'.$post->user_id, '<i class="fa fa-trash"></i>'.lang('actions_delete'), array('title'=>lang('actions_delete'))).'</li>';
-            	}
-            	$actions .= '<li>'.anchor('users/historico/'.$post->user_id, '<i class="fa fa-history"></i>'.lang('actions_historico'), array('title'=>lang('actions_historico'))).'</li>';
-
-            	if($this->ion_auth->is_vendedor($post->user_id)) {
-            		$actions .= '<li>'.anchor('users/condicoes/'.$post->user_id, '<i class="fa fa-credit-card"></i>'.lang('condicoes'), array('title'=>lang('condicoes'))).'</li>';
-            	}
-
-                $actions .= '</ul></div>';
-                
-            	$nestedData[6] = $actions;
-                $data[] = $nestedData;
-
-            }
-        }
-          
-        $json_data = array(
-            "draw"            => intval($this->input->post('draw')),  
-            "recordsTotal"    => intval($totalData),  
-            "recordsFiltered" => intval($totalFiltered), 
-            "data"            => $data   
-        );
-            
-        exit(json_encode($json_data)); 
+		$this->output->set_output(json_encode(array(
+			'draw' => (int) $this->input->post('draw'),
+			'recordsTotal' => (int) $total,
+			'recordsFiltered' => (int) $filtrados,
+			'data' => $data,
+		)));
 	}
-	
+
 	public function index_ativos()
 	{
         if ( ! $this->ion_auth->logged_in() OR ! $this->ion_auth->has_permissao("users", "index_ativos"))

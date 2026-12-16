@@ -1060,7 +1060,8 @@ class Ion_auth_model extends CI_Model
 		$this->trigger_events('extra_where');
 		
 		$query = $this->db->select('u.'.$this->identity_column . ', u.email, u.id, u.password, u.active, u.last_login, eu.empresa_id, u.password_updated')
-				->join($this->tables['empresas_users'].' eu', 'eu.'.$this->join['users'].'= u.id')
+				// LEFT JOIN: usuário sem empresa vinculada recebe mensagem própria (abaixo), não "Login incorreto" até o bloqueio.
+				->join($this->tables['empresas_users'].' eu', 'eu.'.$this->join['users'].'= u.id', 'left')
 				->where('u.'.$this->identity_column, $identity)
 				->limit(1)
 				->order_by('u.id', 'desc')
@@ -1089,6 +1090,16 @@ class Ion_auth_model extends CI_Model
 				{
 					$this->trigger_events('post_login_unsuccessful');
 					$this->set_error('login_unsuccessful_not_active');
+
+					return FALSE;
+				}
+
+				// Senha certa, mas sem empresa: avisa (só depois da senha conferida) e não conta como tentativa errada.
+				if (empty($user->empresa_id))
+				{
+					$this->clear_login_attempts($identity);
+					$this->trigger_events('post_login_unsuccessful');
+					$this->set_error('login_unsuccessful_sem_empresa');
 
 					return FALSE;
 				}
@@ -2820,18 +2831,29 @@ class Ion_auth_model extends CI_Model
 
 	public function update_user_info($empresas_user_array, $emp_data, $group_data, $unid_data, $setor_data, $user_id) {
     	
-		$empresas_registradas = $this->get_empresas_user_to_update($user_id);
-		if (isset($emp_data) && !empty($emp_data))
+		// Empresas: só mexe nas empresas do usuário logado (antes apagava também os vínculos com empresas que ele não
+		// enxerga e, sem nenhuma marcada, deixava o usuário sem empresa). Mantém as linhas que continuam marcadas
+		// (com o ultimo_acesso) e acrescenta só as novas.
+		$permitidas = array_map('intval', (array) $empresas_user_array);
+		$marcadas = array_values(array_intersect(array_map('intval', array_keys(array_filter((array) $emp_data))), $permitidas));
+		if (!empty($permitidas))
 		{
-			$this->where("empresa_id IN (".implode(",", $empresas_user_array).")");
-			$this->remove_from_empresas($empresas_registradas->result(), $user_id);
-
-			foreach ($emp_data as $key => $emp)
+			$this->db->where($this->join['users'], (int) $user_id)->where_in($this->join['empresas'], $permitidas);
+			if (!empty($marcadas))
 			{
-				$this->add_to_empresas_users($key, $user_id);
+				$this->db->where_not_in($this->join['empresas'], $marcadas);
 			}
-		} else {
-			$this->remove_from_empresas($empresas_registradas->result(), $user_id);
+			$this->db->delete($this->tables['empresas_users']);
+
+			$ja_tem = array();
+			foreach ($this->db->select($this->join['empresas'])->where($this->join['users'], (int) $user_id)->get($this->tables['empresas_users'])->result() as $row)
+			{
+				$ja_tem[] = (int) $row->{$this->join['empresas']};
+			}
+			foreach (array_diff($marcadas, $ja_tem) as $empresa_id)
+			{
+				$this->add_to_empresas_users($empresa_id, $user_id);
+			}
 		}
 
 		// Sincroniza os grupos mesmo quando nenhum vem marcado, para permitir tirar todos.
@@ -3223,6 +3245,16 @@ class Ion_auth_model extends CI_Model
 	public function unidades_visiveis_usuarios()
 	{
 		$ids = array();
+		// Admin enxerga todas as unidades da empresa; os demais, só as unidades a que estão vinculados.
+		if ($this->ion_auth->is_admin()) {
+			foreach ($this->db->select('u.id AS unidade_id, u.unidade')
+				->where('u.empresa_id', (int) $this->session->userdata('empresa_id'))
+				->order_by('u.unidade', 'asc')
+				->get('unidades u')->result() as $row) {
+				$ids[(int) $row->unidade_id] = $row->unidade;
+			}
+			return $ids;
+		}
 		foreach ($this->db->select('uu.unidade_id, u.unidade')
 			->join('unidades u', 'u.id = uu.unidade_id')
 			->where('u.empresa_id', (int) $this->session->userdata('empresa_id'))
@@ -3257,10 +3289,17 @@ class Ion_auth_model extends CI_Model
 
 	private function _filtros_usuarios_lista($filtros)
 	{
-		$unidades = !empty($filtros['unidade']) ? array((int) $filtros['unidade']) : $filtros['unidades'];
-		$unidades = $unidades ? array_map('intval', $unidades) : array(0);
-		$this->db->from('users')
-			->where('users.id IN (SELECT uu.user_id FROM user_unidade uu WHERE uu.unidade_id IN (' . implode(',', $unidades) . '))', null, false);
+		$this->db->from('users');
+		if (!empty($filtros['sem_unidade'])) {
+			// Vinculados à empresa (empresas_users) sem nenhuma unidade dela: não aparecem no filtro por unidade.
+			$empresa_id = (int) $this->session->userdata('empresa_id');
+			$this->db->where('users.id IN (SELECT eu.user_id FROM empresas_users eu WHERE eu.empresa_id = ' . $empresa_id . ')', null, false)
+				->where('users.id NOT IN (SELECT uu.user_id FROM user_unidade uu JOIN unidades un ON un.id = uu.unidade_id WHERE un.empresa_id = ' . $empresa_id . ')', null, false);
+		} else {
+			$unidades = !empty($filtros['unidade']) ? array((int) $filtros['unidade']) : $filtros['unidades'];
+			$unidades = $unidades ? array_map('intval', $unidades) : array(0);
+			$this->db->where('users.id IN (SELECT uu.user_id FROM user_unidade uu WHERE uu.unidade_id IN (' . implode(',', $unidades) . '))', null, false);
+		}
 		if (!empty($filtros['grupo'])) {
 			$this->db->where('users.id IN (SELECT ug.user_id FROM users_groups ug WHERE ug.group_id = ' . (int) $filtros['grupo'] . ')', null, false);
 		}

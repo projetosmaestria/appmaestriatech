@@ -43,6 +43,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <?php foreach ($unidades_filtro as $id => $nome) { ?>
                         <option value="<?php echo (int) $id ?>"><?php echo html_escape($nome) ?></option>
                     <?php } ?>
+                    <?php if (isset($total_sem_unidade)) { ?>
+                        <option value="sem" title="Vinculados à empresa, mas sem nenhuma unidade dela">Sem unidade (<?php echo number_format($total_sem_unidade, 0, ',', '.') ?>)</option>
+                    <?php } ?>
                 </select>
                 <button type="button" class="btn btn-link" id="usuarios-limpar"><i class="fa fa-times"></i> Limpar</button>
             </div>
