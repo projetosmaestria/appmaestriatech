@@ -858,7 +858,10 @@ class Ion_auth_model extends CI_Model
 			$mail->isHTML(true);
 
 			$mail->Body = utf8_decode($padrao_email_msg);
-			$mail->send();
+			if (!$mail->send()) {
+				log_message('error', 'forgotten_password: falha ao enviar para ' . $identity . ': ' . $mail->ErrorInfo);
+				$return = FALSE;
+			}
 		}
 
 		return $return;

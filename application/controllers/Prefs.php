@@ -5,6 +5,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
 class Prefs extends Admin_Controller {
 
+    /** Erro do PHPMailer no último teste de envio (_teste_envio), mostrado na tela. */
+    private $erro_teste_email = '';
+
 
     public function __construct()
 
@@ -668,6 +671,7 @@ class Prefs extends Admin_Controller {
                     $data = array(
                         'test_saida'    => 0
                     );
+                    $this->preferences_model->update_config_email($data);
                 }
                 elseif(@$_POST["acao"] == "test" || @$_POST["acao"] == "att") {
                     $data = array(
@@ -685,7 +689,8 @@ class Prefs extends Admin_Controller {
                         $this->session->set_flashdata('message', show_alert_success("Configuração de entrada salva."));
                     } else {
                         $data['test'] = 0;
-                        $this->session->set_flashdata('message', show_alert_error($this->email->print_debugger(array('body'))));
+                        // O teste usa o PHPMailer: o erro real está no ErrorInfo dele (o print_debugger do CI vinha vazio).
+                        $this->session->set_flashdata('message', show_alert_error('Não foi possível enviar o e-mail de teste: ' . html_escape($this->erro_teste_email !== '' ? $this->erro_teste_email : 'erro desconhecido.')));
                     }
 
                     $this->preferences_model->update_config_email($data);
@@ -706,7 +711,8 @@ class Prefs extends Admin_Controller {
                         $data['test_saida'] = 1;
                     } else {
                         $data['test_saida'] = 0;
-                        $this->session->set_flashdata('message', show_alert_error(imap_last_error()));
+                        $erro_imap = imap_last_error();
+                        $this->session->set_flashdata('message', show_alert_error('Não foi possível conectar na caixa de entrada: ' . html_escape($erro_imap ? $erro_imap : 'erro desconhecido.')));
                     }
                     $this->preferences_model->update_config_email($data);
                 }   
@@ -846,6 +852,7 @@ class Prefs extends Admin_Controller {
 
         // Send email
         if(!$mail->send()){
+            $this->erro_teste_email = (string) $mail->ErrorInfo;
             return false;
         }else{
             return true;

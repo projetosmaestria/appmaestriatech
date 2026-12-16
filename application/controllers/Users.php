@@ -912,13 +912,20 @@ class Users extends Admin_Controller {
 	
 	public function profile($id = null)
 	{
-		if ( ! $this->ion_auth->logged_in() OR ! $this->ion_auth->has_permissao("users", "profile"))
+		if ( ! $this->ion_auth->logged_in())
 		{
 			redirect('auth', 'refresh');
 		}
 
 		$id = (int) $id;
 		$logado_id = (int) $this->session->userdata('user_id');
+
+		// O próprio perfil (link "Perfil" do cabeçalho, troca de senha e foto) abre sempre; o de outros exige users/profile.
+		if ($id !== $logado_id && ! $this->ion_auth->has_permissao("users", "profile"))
+		{
+			$this->session->set_flashdata('message', show_alert_error("Você não tem permissão para ver o perfil de outros usuários."));
+			redirect('/', 'refresh');
+		}
 		$url_perfil = 'users/profile/' . $id;
 
 		$this->data['message'] = $this->session->flashdata('message');

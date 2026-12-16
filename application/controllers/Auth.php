@@ -373,22 +373,37 @@ class Auth extends MY_Controller {
                 redirect("auth/forgot_password", 'refresh');
             }
             
-            // run the forgotten password method to email an activation code to the user
-            $forgotten = $this->ion_auth->forgotten_password($identity->{$this->config->item('identity', 'ion_auth')});
+            // Conta pendente ou desativada: trocar a senha não libera o acesso (active continua 0), então orienta em vez de mandar o link.
+            if ((int) $identity->active !== 1)
+            {
+                $this->session->set_flashdata('message', show_alert_warning($this->aviso_conta_inativa($identity)));
+                redirect("auth/forgot_password", 'refresh');
+            }
 
-            $forgotten = 1;
+            // O model grava o código e manda o e-mail de redefinição (PHPMailer, padrão de e-mail 3); devolve se o envio deu certo.
+            $forgotten = $this->ion_auth_model->forgotten_password($identity->{$this->config->item('identity', 'ion_auth')});
+
             if ($forgotten)
             {
-                // if there were no errors
-                $this->session->set_flashdata('message', show_alert_success($this->ion_auth->messages()));
+                $this->session->set_flashdata('message', show_alert_success('Enviamos para o seu e-mail o link para criar uma nova senha.'));
                 redirect("auth/login", 'refresh'); //we should display a confirmation page here instead of the login page
             }
             else
             {
-                $this->session->set_flashdata('message', show_alert_error($this->ion_auth->errors()));
+                $this->session->set_flashdata('message', show_alert_error('Não foi possível enviar o e-mail de redefinição de senha. Tente novamente em alguns minutos ou fale com o administrador da sua empresa.'));
                 redirect("auth/forgot_password", 'refresh');
             }
         }
+    }
+
+    // Orientação para conta pendente (ainda não ativou pelo e-mail) ou desativada.
+    private function aviso_conta_inativa($user)
+    {
+        if ((string) $user->activation_code !== '')
+        {
+            return 'Sua conta ainda não foi ativada. Use o link do e-mail de ativação para concluir o cadastro e criar a senha. Se não encontrar o e-mail, peça ao administrador da sua empresa para reenviá-lo (Usuários > Listar > Ações > Enviar e-mail) ou para ativar a sua conta.';
+        }
+        return 'Sua conta está desativada. Peça ao administrador da sua empresa para reativá-la.';
     }
 
     public function reset_password($code = NULL)
@@ -399,6 +414,13 @@ class Auth extends MY_Controller {
         }
 
         $user = $this->ion_auth->forgotten_password_check($code);
+
+        // Link antigo de uma conta que depois ficou pendente ou foi desativada: a nova senha não liberaria o acesso.
+        if ($user && (int) $user->active !== 1)
+        {
+            $this->session->set_flashdata('message', show_alert_warning($this->aviso_conta_inativa($user)));
+            redirect("auth/login", 'refresh');
+        }
 
         if ($user)
         {
