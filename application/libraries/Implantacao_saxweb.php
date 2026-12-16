@@ -33,9 +33,11 @@ class Implantacao_saxweb {
      * Token da API do SAX Web para um cliente que já tem base (o que antes só o desktop fazia em Parâmetros da API): a API
      * grava em <prefixo>_principal.parametro_api_sax um token ativo e com tudo liberado e devolve { prefixo, ip, token } (201).
      */
-    public function gerar_token($prefixo, $ip)
+    public function gerar_token($prefixo, $ip, $url_api = '')
     {
-        return $this->chamar('POST', '/implantacao/token', array('prefixo' => (string) $prefixo, 'ip' => (string) $ip));
+        // url_api: API do servidor próprio do cliente (url_node da habilitação); vazio = a API central desta configuração.
+        // A API externa precisa do mesmo IMPLANTACAO_TOKEN e do IP do banco em IMPLANTACAO_SERVIDORES.
+        return $this->chamar('POST', '/implantacao/token', array('prefixo' => (string) $prefixo, 'ip' => (string) $ip), $url_api);
     }
 
     /** Andamento da implantação (id devolvido por iniciar). */
@@ -44,12 +46,13 @@ class Implantacao_saxweb {
         return $this->chamar('GET', '/implantacao/' . rawurlencode((string) $api_id), null);
     }
 
-    private function chamar($metodo, $caminho, $dados)
+    private function chamar($metodo, $caminho, $dados, $url_api = '')
     {
+        $url_api = rtrim((string) $url_api, '/');
         if (!$this->configurada()) {
             return array('status' => 0, 'corpo' => null, 'erro' => 'A implantação não está configurada neste portal (IMPLANTACAO_SAXWEB_URL e IMPLANTACAO_SAXWEB_TOKEN).');
         }
-        $ch = curl_init($this->url . $caminho);
+        $ch = curl_init(($url_api !== '' ? $url_api : $this->url) . $caminho);
         $cabecalhos = array('Accept: application/json', 'x-implantacao-token: ' . $this->token);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $metodo);
@@ -71,7 +74,7 @@ class Implantacao_saxweb {
         curl_close($ch);
 
         if ($resposta === false) {
-            return array('status' => 0, 'corpo' => null, 'erro' => 'Não foi possível falar com a API: ' . $erro);
+            return array('status' => 0, 'corpo' => null, 'erro' => 'Não foi possível falar com a API' . ($url_api !== '' ? ' do servidor próprio (' . $url_api . ')' : '') . ': ' . $erro);
         }
         $corpo = json_decode($resposta, true);
         return array('status' => $status, 'corpo' => is_array($corpo) ? $corpo : null, 'erro' => '');

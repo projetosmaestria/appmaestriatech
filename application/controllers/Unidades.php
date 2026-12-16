@@ -1067,10 +1067,12 @@ class Unidades extends Admin_Controller {
         }
         if ($r['status'] !== 201 || empty($r['corpo']['token'])) {
             $mensagem_api = isset($r['corpo']['message']) ? $r['corpo']['message'] : '';
+            $prefixo_ausente = isset($r['corpo']['codigo']) && $r['corpo']['codigo'] === 'prefixo_nao_encontrado';
             $mapa = array(
                 401 => 'A API recusou o segredo de implantação deste portal. Confira IMPLANTACAO_SAXWEB_TOKEN.',
                 403 => $mensagem_api ?: 'O servidor de banco informado não está liberado na API (IMPLANTACAO_SERVIDORES).',
-                404 => $mensagem_api ?: 'O banco desse prefixo não existe no servidor informado.',
+                // 404 sem o código: a API ainda não tem esta rota
+                404 => $prefixo_ausente ? ($mensagem_api ?: 'O prefixo ' . $prefixo . ' não foi encontrado no servidor de banco ' . $ip . '. Confira o IP do banco.') : 'A API não tem a geração de token: atualize a API.',
                 422 => $mensagem_api ?: 'A API recusou os dados.',
                 429 => 'A API bloqueou temporariamente este portal (muitas tentativas).',
                 502 => $mensagem_api ?: 'A API não conseguiu conectar no servidor de banco.',
