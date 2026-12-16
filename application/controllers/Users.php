@@ -466,6 +466,10 @@ class Users extends Admin_Controller {
 			$this->data['has_users_edit'] = false;
 		}
 
+		// Campo "Usuário ativo" (users.active): só admin, desenvolvedor e suporte, e nunca na própria conta.
+		$pode_ativar_usuario = $this->pode_ativar_usuario() && (int) $id !== (int) $this->session->userdata('user_id');
+		$this->data['pode_ativar_usuario'] = $pode_ativar_usuario;
+
 		if (isset($_POST) && ! empty($_POST))
 		{
             if ($this->_valid_csrf_nonce() === FALSE OR $id != $this->input->post('id'))
@@ -519,6 +523,18 @@ class Users extends Admin_Controller {
 						$msg_edicao_usuario = "Usuário ".$id." alterado.";
 				    	if ($this->input->post('password'))
 				    		$msg_edicao_usuario .= " Senha do usuário ".$id." alterada.";
+
+				    	// Ativação manual: activate() limpa o código do e-mail de ativação; deactivate() gera outro.
+				    	$usuario_ativo = $this->input->post('usuario_ativo');
+				    	if ($pode_ativar_usuario && ($usuario_ativo === '0' || $usuario_ativo === '1') && (int) $usuario_ativo !== (int) $user->active) {
+				    		if ($usuario_ativo === '1') {
+				    			$this->ion_auth->activate($user->id);
+				    			$msg_edicao_usuario .= " Usuário ".$id." ativado manualmente.";
+				    		} else {
+				    			$this->ion_auth->deactivate($user->id);
+				    			$msg_edicao_usuario .= " Usuário ".$id." desativado.";
+				    		}
+				    	}
 
 				    	$novos_grupos = ' Novos grupos: '.implode(', ', (array) $this->input->post('groups'));
 				    	$antigos_grupos = ' Antigos grupos: '.implode(', ', $grupos_registrados);
@@ -1300,6 +1316,29 @@ class Users extends Admin_Controller {
 		}
 		$this->session->set_flashdata('message', show_alert_error("Usuário não encontrado."));
 		redirect('users', 'refresh');
+	}
+
+	/** Admin, desenvolvedor e suporte (grupos da empresa atual) ativam e desativam o usuário pelo cadastro, sem o e-mail de ativação. */
+	private function pode_ativar_usuario()
+	{
+		if (!$this->ion_auth->logged_in()) {
+			return false;
+		}
+		if ($this->ion_auth->is_admin()) {
+			return true;
+		}
+		$user_id = (int) $this->session->userdata('user_id');
+		$empresa_id = (int) $this->session->userdata('empresa_id');
+		if ($user_id <= 0 || $empresa_id <= 0) {
+			return false;
+		}
+		return (bool) $this->db->query("SELECT 1
+				FROM users_groups ug
+				JOIN `groups` g ON g.id = ug.group_id
+				WHERE ug.user_id = ? AND g.empresa_id = ?
+				  AND LOWER(TRIM(g.name)) IN ('admin', 'administrador', 'desenvolvedor', 'suporte')
+				LIMIT 1",
+			array($user_id, $empresa_id))->row();
 	}
 
 

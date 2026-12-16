@@ -112,6 +112,20 @@ $multiplas_empresas = count($dados_empresa) > 1;
                             </label>
                             <p class="help-block">Atende os clientes nas mensagens: quando um cliente fala com "Suporte", a conversa vai para um dos usuários com esta opção marcada.</p>
                         </div>
+                        <?php if ($editando && !empty($pode_ativar_usuario)) {
+                            $ativo_marcado = $_POST
+                                ? $this->input->post('usuario_ativo') === '1'
+                                : (int) $user->active === 1;
+                        ?>
+                            <div class="checkbox usuario-ativo">
+                                <label>
+                                    <input type="hidden" name="usuario_ativo" value="0">
+                                    <input type="checkbox" name="usuario_ativo" value="1" <?php echo $ativo_marcado ? 'checked' : '' ?>>
+                                    <strong>Usuário ativo</strong>
+                                </label>
+                                <p class="help-block">Marcado, o usuário entra no sistema sem precisar do e-mail de ativação. Desmarcado, o acesso fica bloqueado.</p>
+                            </div>
+                        <?php } ?>
                     </div>
                 </div>
 
