@@ -27,6 +27,9 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
             </div>
         <?php } ?>
         <?php echo form_open(current_url(), array('id' => 'form-unidade')); ?>
+        <?php if (!empty($documento_repetido)) { ?>
+            <input type="hidden" name="confirmar_repetido" id="confirmar_repetido" value="0">
+        <?php } ?>
         <div class="row">
             <div class="col-md-8">
                 <div class="box box-primary">
@@ -271,6 +274,12 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
 <script type="text/javascript">
     window.addEventListener('load', function() {
         var form = $('#form-unidade');
+
+        // CNPJ/CPF de outra filial: o aviso tem o botão que reenvia o formulário confirmando (Unidades::formulario).
+        $(document).on('click', '.js-confirmar-repetido', function() {
+            $('#confirmar_repetido').val('1');
+            form.trigger('submit');
+        });
 
         function texto(id, valor) { $(id).text(valor || 'Não informado').toggleClass('is-empty', !valor); }
         function pj() { return form.find('input[name="tipo"]:checked').val() !== 'F'; }

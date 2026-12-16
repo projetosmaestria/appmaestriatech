@@ -836,13 +836,21 @@ class Unidades extends Admin_Controller {
                     }
                 }
             } else {
-                $ok = $this->unidades_model->create($dados);
+                $permitir_repetido = $this->input->post('confirmar_repetido') === '1';
+                $ok = $this->unidades_model->create($dados, $permitir_repetido);
+                if (!$ok && !$permitir_repetido) {
+                    // Mesmo CNPJ/CPF de outra filial da empresa: pode ser legítimo, então pede confirmação.
+                    $this->data['documento_repetido'] = true;
+                }
             }
             if ($ok) {
                 $this->session->set_flashdata('message', show_alert_success('Filial "' . html_escape($dados['unidade']) . '" ' . ($editando ? 'atualizada.' : 'criada.')));
                 redirect('unidades', 'refresh');
             }
-            $this->data['message'] = show_alert_error($this->unidades_model->errors() ? $this->unidades_model->errors() : 'Não foi possível salvar a filial.');
+            $this->data['message'] = !empty($this->data['documento_repetido'])
+                ? show_alert_warning('Já existe outra filial nesta empresa com este ' . ($tipo === 'J' ? 'CNPJ' : 'CPF') . '. Se for um cadastro separado de propósito, confirme.' .
+                    '<p style="margin-top:10px;"><button type="button" class="btn btn-warning btn-sm js-confirmar-repetido"><i class="fa fa-check"></i> Cadastrar mesmo assim</button></p>')
+                : show_alert_error($this->unidades_model->errors() ? $this->unidades_model->errors() : 'Não foi possível salvar a filial.');
         } elseif ($this->input->post()) {
             $this->data['message'] = show_alert_error(validation_errors());
         }

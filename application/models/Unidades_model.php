@@ -42,7 +42,9 @@ class Unidades_model extends CI_Model {
      *
      * @author Ellan Garbelini
     */
-    public function create($data = array())
+    // $permitir_repetido: o mesmo CNPJ/CPF já existe em outra filial da empresa e o usuário confirmou (pode haver
+    // dois cadastros legítimos com o mesmo documento, ex.: duas marcas no mesmo CNPJ).
+    public function create($data = array(), $permitir_repetido = false)
     {
         $existing_empresa = $this->db->get_where('empresas', array('id' => $data["empresa_id"]))->num_rows();
         if($existing_empresa == 0)
@@ -50,7 +52,9 @@ class Unidades_model extends CI_Model {
             $this->set_error('empresa_not_exist');
             return FALSE;
         }
-        if($data["tipo"] == "J") {
+        if($permitir_repetido) {
+            // segue sem conferir a duplicidade
+        } elseif($data["tipo"] == "J") {
             $existing_unidade_by_cnpj = $this->db->get_where($this->table, array('cnpj' => $data["cnpj"], 'empresa_id' => $data["empresa_id"]))->num_rows();
             if($existing_unidade_by_cnpj > 0)
             {
@@ -95,22 +99,8 @@ class Unidades_model extends CI_Model {
     {
         if (empty($id)) return FALSE;
 
-        if(@$data["tipo"] == "J") {
-            $existing_unidade_by_cnpj = $this->db->where('id !=', (int) $id)->where('cnpj', $data["cnpj"])->where('empresa_id', (int) $data["empresa_id"])->count_all_results($this->table);
-            if($existing_unidade_by_cnpj > 0)
-            {
-                $this->set_error('unit_yeat_exist');
-                return FALSE;
-            }
-        } elseif(@$data["tipo"] == "F") {
-            $existing_unidade_by_cpf = $this->db->where('id !=', (int) $id)->where('cpf', $data["cpf"])->where('empresa_id', (int) $data["empresa_id"])->count_all_results($this->table);
-            if($existing_unidade_by_cpf > 0)
-            {
-                $this->set_error('unit_yeat_exist');
-                return FALSE;
-            }
-        }
-
+        // Sem trava de CNPJ/CPF repetido na edição: dois cadastros com o mesmo documento são válidos, e a trava
+        // impedia salvar as filiais que já existem assim (e, junto, o token e o prefixo dos produtos).
         $this->db->update($this->table, $data, array('id' => $id));
 
         $this->set_message('update_successful');
