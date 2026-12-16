@@ -25,9 +25,11 @@ As vagas são somadas entre a matriz e as filiais (mesma raiz de CNPJ). Se o cli
 as contas ativas pelo ERP também ocupam vaga.
 
 O SAX Web ERP confere a mesma licença antes de ligar uma conta (Contas movimento > Open Finance): consulta
-`POST saxweb_app/open_finance_licenca` (`cnpj` e `token` = `token_api` da habilitação do SaxWeb, `titular` = CNPJ da
-filial da conta), que devolve `limite` (Usuários do módulo OpenFinance do grupo) e `em_uso_xkey` (contas do grupo
-cadastradas por esta API); soma as contas com o Open Finance ligado no banco dele e recusa a conta nova sem vaga.
+`POST saxweb_app/open_finance_licenca` (`cnpj` = CNPJ da empresa com o SaxWeb habilitado, `titular` = CNPJ da
+filial da conta; **sem token**: quem chama é a API do SaxWeb, nossa), que devolve `limite` (Usuários do módulo
+OpenFinance do grupo) e `em_uso_xkey` (contas do grupo cadastradas por esta API); soma as contas com o Open Finance
+ligado no banco dele e recusa a conta nova sem vaga. O token desta API (`X-Token`) é só dos aplicativos de terceiros
+em `api/open_finance/*`; o SaxWeb ERP nunca o pede nem o envia.
 
 ## Autenticação
 

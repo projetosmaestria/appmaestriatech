@@ -24,7 +24,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *
  * open_finance_licenca: quantidade de contas do Open Finance contratada (módulo
  * OpenFinance do SAX - OpenFinance) e em uso pela API do Xkey Chamados, para o
- * SaxWeb ERP conferir antes de ligar uma conta (só com o token_api).
+ * SaxWeb ERP conferir antes de ligar uma conta (sem token: só a API do SaxWeb
+ * chama; o token do Open Finance é só do api/open_finance/*, de terceiros).
  */
 class Maestriaerp_app extends CI_Controller {
 
@@ -348,18 +349,31 @@ class Maestriaerp_app extends CI_Controller {
     }
 
     /**
-     * POST saxweb_app/open_finance_licenca  { "cnpj": "...", "token": "<token_api da habilitação>", "titular": "<CNPJ/CPF>" }
+     * POST saxweb_app/open_finance_licenca  { "cnpj": "...", "titular": "<CNPJ/CPF>" }
      *
      * Licença do Open Finance para o SaxWeb ERP conferir antes de ligar uma conta (Contas movimento > Open Finance):
      * a quantidade em "Usuários" do módulo OpenFinance das habilitações vigentes do SAX - OpenFinance do grupo do
      * titular (raiz do CNPJ ou o CPF; matriz e filiais somadas) e as contas desse grupo já em uso pela API do Open
-     * Finance do Xkey Chamados. Titular vazio: o grupo do próprio CNPJ. Só com o token_api da habilitação do SaxWeb.
+     * Finance do Xkey Chamados. Titular vazio: o grupo do próprio CNPJ.
+     * Sem token: quem chama é a API do SaxWeb (nossa), e basta o CNPJ ter a habilitação ativa do SaxWeb (404 sem ela;
+     * limite de consultas por IP). O token do Open Finance (open_finance_tokens) vale só para os aplicativos de
+     * terceiros em api/open_finance/* (Open_finance_api), nunca aqui.
      * { "grupo": "12345678", "limite": 3, "em_uso_xkey": 1 }
      */
     public function open_finance_licenca()
     {
         $cnpj = $this->cnpj_da_requisicao();
-        if ($cnpj === null || !$this->token_do_saxweb($cnpj)) {
+        if ($cnpj === null) {
+            return;
+        }
+        $saxweb = $this->db->query("SELECT hp.id
+                FROM unidades u
+                JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
+                WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
+                LIMIT 1",
+            array(self::ID_PRODUTO, $cnpj))->row();
+        if (!$saxweb) {
+            $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem o SaxWeb habilitado.'), 404);
             return;
         }
 
