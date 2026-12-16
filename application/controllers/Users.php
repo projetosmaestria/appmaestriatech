@@ -186,11 +186,11 @@ class Users extends Admin_Controller {
 			$user_num_rows = $this->ion_auth->users()->num_rows();
 
 			if($user_num_rows > 0) {
-				$this->session->set_flashdata('message', show_alert_error("Usuário já existente. Favor solicitar a adição do grupo ao usuário em USUÁRIOS > LISTAR."));
-				redirect('users', 'refresh');
+				// E-mail já cadastrado (em geral, em outra empresa): oferece vincular o usuário existente a esta empresa.
+				$this->tratar_email_existente($email, $dados_empresa, $empresas_user_array);
 			}
 
-			$id = $this->ion_auth->register('', $password, $email, $additional_data, $this->input->post('active'), $this->input->post('groups'), array_filter((array) $this->input->post('setores')), $this->input->post('unidades'));
+			$id = $user_num_rows > 0 ? FALSE : $this->ion_auth->register('', $password, $email, $additional_data, $this->input->post('active'), $this->input->post('groups'), array_filter((array) $this->input->post('setores')), $this->input->post('unidades'));
 			if($id) {
    				$this->load->model('app_alunos_model');
    				$data_aluno = array(
@@ -220,7 +220,9 @@ class Users extends Admin_Controller {
 
 		// Sem redirecionamento acima: exibe o formulário (primeiro acesso, erro de validação ou falha no cadastro).
 		{
-			if($_POST)
+			if (!empty($this->data['aviso_email_existente']))
+				$this->data['message'] = $this->data['aviso_email_existente'];
+			elseif($_POST)
             	$this->data['message'] = (validation_errors() ? show_alert_error(validation_errors()) : ($this->ion_auth->errors() ? show_alert_error($this->ion_auth->errors()) : show_alert_error($this->session->flashdata('message'))));
 
 			$this->data['empresa_selecionada'] = $this->session->userdata('empresa_id');
@@ -466,8 +468,12 @@ class Users extends Admin_Controller {
 			$this->data['has_users_edit'] = false;
 		}
 
-		// Campo "Usuário ativo" (users.active): só admin, desenvolvedor e suporte, e nunca na própria conta.
-		$pode_ativar_usuario = $this->pode_ativar_usuario() && (int) $id !== (int) $this->session->userdata('user_id');
+		// Campo "Usuário ativo" (users.active): mesma regra do selo da listagem (ativar: users/activate ou admin,
+		// desenvolvedor e suporte; desativar: users/deactivate ou esses grupos), nunca na própria conta.
+		$propria_conta = (int) $id === (int) $this->session->userdata('user_id');
+		$pode_ativar_edicao = !$propria_conta && $this->pode_ativar_pela_lista();
+		$pode_desativar_edicao = !$propria_conta && ($this->pode_ativar_usuario() || $this->ion_auth->has_permissao('users', 'deactivate'));
+		$pode_ativar_usuario = $pode_ativar_edicao || $pode_desativar_edicao;
 		$this->data['pode_ativar_usuario'] = $pode_ativar_usuario;
 
 		if (isset($_POST) && ! empty($_POST))
@@ -528,9 +534,11 @@ class Users extends Admin_Controller {
 				    	$usuario_ativo = $this->input->post('usuario_ativo');
 				    	if ($pode_ativar_usuario && ($usuario_ativo === '0' || $usuario_ativo === '1') && (int) $usuario_ativo !== (int) $user->active) {
 				    		if ($usuario_ativo === '1') {
-				    			$this->ion_auth->activate($user->id);
-				    			$msg_edicao_usuario .= " Usuário ".$id." ativado manualmente.";
-				    		} else {
+				    			if ($pode_ativar_edicao) {
+				    				$this->ion_auth->activate($user->id);
+				    				$msg_edicao_usuario .= " Usuário ".$id." ativado manualmente.";
+				    			}
+				    		} elseif ($pode_desativar_edicao) {
 				    			$this->ion_auth->deactivate($user->id);
 				    			$msg_edicao_usuario .= " Usuário ".$id." desativado.";
 				    		}
@@ -794,19 +802,44 @@ class Users extends Admin_Controller {
 	function activate($id, $code = FALSE)
 	{
         $id = (int) $id;
+		$activation = FALSE;
 
 		if ($code !== FALSE)
 		{
             $activation = $this->ion_auth->activate($id, $code);
 		}
-		else if ( $this->ion_auth->logged_in() OR $this->ion_auth->has_permissao("users", "activate"))
+		else
 		{
+			// Ativação manual (sem o e-mail): só quem pode ativar, nunca a própria conta e só usuário da empresa atual.
+			if (!$this->pode_ativar_pela_lista())
+			{
+				$this->session->set_flashdata('message', show_alert_error('Você não tem permissão para ativar usuários.'));
+				redirect($this->ion_auth->logged_in() ? 'users' : 'auth/login', 'refresh');
+			}
 			$user = $this->ion_auth->user($id)->row();
-			if($user->last_login == "") {
-                $this->session->set_flashdata('message', show_alert_error('Este usuário ainda não completou seu cadastro, no momento não é possível ativá-lo.'));
+			if (!$user || $id === (int) $this->session->userdata('user_id') || !$this->usuario_da_empresa($id))
+			{
+				$this->session->set_flashdata('message', show_alert_error('Usuário não encontrado.'));
 				redirect('users', 'refresh');
 			}
+			if ((int) $user->active === 1)
+			{
+				$this->session->set_flashdata('message', show_alert_success('Este usuário já está ativo.'));
+				redirect('users', 'refresh');
+			}
+			$sem_senha = $user->last_login == '' && $user->activation_code != '';
 			$activation = $this->ion_auth->activate($id);
+			if ($activation)
+			{
+				$this->ion_auth->create_auditoria(array("user_id" => $this->session->userdata('user_id'), "empresa_id" => $this->session->userdata('empresa_id'), "controlador" => "users", "metodo" => "activate", "obs" => "Usuário ".$id." ativado manualmente, sem o e-mail de ativação."));
+				$aviso = 'Usuário ativado.';
+				if ($sem_senha)
+				{
+					$aviso .= ' Ele ainda não concluiu o cadastro pelo e-mail: para entrar, deve usar "Esqueci minha senha" na tela de login e definir a senha.';
+				}
+				$this->session->set_flashdata('message', show_alert_success($aviso));
+				redirect('users', 'refresh');
+			}
 		}
 
 		if ($activation)
@@ -1341,6 +1374,105 @@ class Users extends Admin_Controller {
 			array($user_id, $empresa_id))->row();
 	}
 
+	/** Ativação manual pela listagem: permissão users/activate ou admin, desenvolvedor e suporte (mesma regra do campo "Usuário ativo"). */
+	private function pode_ativar_pela_lista()
+	{
+		return $this->ion_auth->logged_in()
+			&& ($this->ion_auth->has_permissao('users', 'activate') || $this->pode_ativar_usuario());
+	}
+
+	/** O usuário tem unidade na empresa da sessão (o mesmo escopo da listagem). */
+	private function usuario_da_empresa($user_id)
+	{
+		return (bool) $this->db->query("SELECT 1
+				FROM user_unidade uu
+				JOIN unidades u ON u.id = uu.unidade_id
+				WHERE uu.user_id = ? AND u.empresa_id = ?
+				LIMIT 1",
+			array((int) $user_id, (int) $this->session->userdata('empresa_id')))->row();
+	}
+
+	/**
+	 * Cadastro com e-mail que já existe. Se o usuário já é da empresa atual, aponta para a edição dele. Se não, pede a
+	 * confirmação e, com ela (vincular_existente = 1), vincula o usuário existente às empresas, grupos, setores e unidades
+	 * marcados, sempre limitados aos que o usuário logado enxerga; nome, senha e demais dados do usuário não mudam.
+	 * Sem redirecionar, deixa o aviso em $this->data['aviso_email_existente'] para o formulário.
+	 */
+	private function tratar_email_existente($email, $dados_empresa, $empresas_user_array)
+	{
+		$existente = $this->db->select('id')->where('email', $email)->limit(1)->get('users')->row();
+		$existente_id = $existente ? (int) $existente->id : 0;
+
+		if (!$this->ion_auth->has_permissao('users', 'create') || $existente_id <= 0) {
+			$this->data['aviso_email_existente'] = show_alert_error('Já existe um usuário com este e-mail.');
+			return;
+		}
+		if ($this->usuario_da_empresa($existente_id)) {
+			$this->data['aviso_email_existente'] = show_alert_warning('Este e-mail já é de um usuário desta empresa. ' .
+				anchor('users/edit/' . $existente_id, 'Abrir o cadastro dele') . ' para mudar grupos e unidades.');
+			return;
+		}
+		if ($this->input->post('vincular_existente') !== '1') {
+			$this->data['vincular_existente_disponivel'] = true;
+			$this->data['aviso_email_existente'] = show_alert_warning('Este e-mail já tem cadastro no sistema, em outra empresa. ' .
+				'Você pode vincular esse usuário a esta empresa com as empresas, grupos, setores e unidades marcados abaixo. ' .
+				'Ele continua com o nome e a senha atuais (o nome e a senha informados aqui não são usados).' .
+				'<p style="margin-top:10px;"><button type="button" class="btn btn-warning btn-sm js-vincular-existente"><i class="fa fa-link"></i> Vincular usuário existente</button></p>');
+			return;
+		}
+
+		// Só o que o usuário logado enxerga no formulário (empresas dele, grupos e setores dessas empresas, unidades dele).
+		$permitidos = array('grupos' => array(), 'setores' => array(), 'unidades' => array());
+		foreach ($dados_empresa as $dados) {
+			foreach ((array) $dados['grupos'] as $g) { $permitidos['grupos'][] = (int) $g['id']; }
+			foreach ((array) $dados['setores'] as $s) { $permitidos['setores'][] = (int) $s['id']; }
+			foreach ((array) $dados['unidades'] as $u) { $permitidos['unidades'][] = (int) $u['id']; }
+		}
+		$filtrar = function ($valores, $permitidos) {
+			return array_values(array_unique(array_intersect(array_map('intval', array_filter((array) $valores)), $permitidos)));
+		};
+		$empresas = $filtrar(array_keys(array_filter((array) $this->input->post('active'))), array_map('intval', $empresas_user_array));
+		$grupos = $filtrar($this->input->post('groups'), $permitidos['grupos']);
+		$setores = $filtrar($this->input->post('setores'), $permitidos['setores']);
+		$unidades = $filtrar($this->input->post('unidades'), $permitidos['unidades']);
+
+		if (!$unidades) {
+			$this->data['aviso_email_existente'] = show_alert_error('Selecione pelo menos uma unidade para vincular o usuário.');
+			$this->data['vincular_existente_disponivel'] = true;
+			return;
+		}
+
+		// Acrescenta só o que ainda não existe (o usuário pode ter vínculos em outras empresas).
+		$ja_tem = function ($tabela, $coluna) use ($existente_id) {
+			return array_map('intval', array_map(function ($r) use ($coluna) { return $r->$coluna; },
+				$this->db->select($coluna)->where('user_id', $existente_id)->get($tabela)->result()));
+		};
+		$novas_empresas = array_diff($empresas, $ja_tem('empresas_users', 'empresa_id'));
+		$novos_grupos = array_diff($grupos, $ja_tem('users_groups', 'group_id'));
+		$novos_setores = array_diff($setores, $ja_tem('users_setores', 'setor_id'));
+		$novas_unidades = array_diff($unidades, $ja_tem('user_unidade', 'unidade_id'));
+
+		$this->db->trans_start();
+		foreach ($novas_empresas as $empresa_id) {
+			$this->ion_auth_model->add_to_empresas_users($empresa_id, $existente_id);
+		}
+		if ($novos_grupos) { $this->ion_auth_model->add_to_group(array_values($novos_grupos), $existente_id); }
+		if ($novos_setores) { $this->ion_auth_model->add_to_setor(array_values($novos_setores), $existente_id); }
+		if ($novas_unidades) { $this->ion_auth_model->add_to_unid(array_values($novas_unidades), $existente_id); }
+		$this->db->trans_complete();
+
+		if (!$this->db->trans_status()) {
+			$this->data['aviso_email_existente'] = show_alert_error('Não foi possível vincular o usuário. Tente novamente.');
+			$this->data['vincular_existente_disponivel'] = true;
+			return;
+		}
+
+		$this->ion_auth->create_auditoria(array("user_id" => $this->session->userdata('user_id'), "empresa_id" => $this->session->userdata('empresa_id'), "controlador" => "users", "metodo" => "create",
+			"obs" => "Usuário existente ".$existente_id." vinculado pelo e-mail. Empresas: ".implode(', ', $novas_empresas)."; grupos: ".implode(', ', $novos_grupos)."; setores: ".implode(', ', $novos_setores)."; unidades: ".implode(', ', $novas_unidades)."."));
+		$this->session->set_flashdata('message', show_alert_success('Usuário existente vinculado a esta empresa. Ele já aparece nesta lista.'));
+		redirect('users', 'refresh');
+	}
+
 
 	private function _get_csrf_nonce()
 	{
@@ -1395,6 +1527,11 @@ class Users extends Admin_Controller {
 		$usuarios = $this->ion_auth_model->usuarios_lista($filtros, $this->input->post('length'), $this->input->post('start'), $coluna, $direcao);
 		$grupos = $this->ion_auth_model->grupos_dos_usuarios(array_map(function ($u) { return (int) $u->id; }, $usuarios));
 
+		// O selo de status só vira link para quem pode a ação (as rotas conferem de novo); nunca na própria conta.
+		$pode_ativar = $this->pode_ativar_pela_lista();
+		$pode_desativar = $this->ion_auth->has_permissao('users', 'deactivate');
+		$logado_id = (int) $this->session->userdata('user_id');
+
 		$data = array();
 		foreach ($usuarios as $u) {
 			$id = (int) $u->id;
@@ -1409,12 +1546,18 @@ class Users extends Admin_Controller {
 				}
 			}
 
+			$propria = $id === $logado_id;
 			if ($u->active) {
-				$status_html = '<a href="' . base_url('users/deactivate/' . $id) . '" title="Clique para desativar"><span class="label label-success">' . lang('users_active') . '</span></a>';
+				$selo = '<span class="label label-success">' . lang('users_active') . '</span>';
+				$status_html = ($pode_desativar && !$propria) ? '<a href="' . base_url('users/deactivate/' . $id) . '" title="Clique para desativar">' . $selo . '</a>' : $selo;
 			} elseif ($pendente) {
-				$status_html = '<a href="' . base_url('users/activate/' . $id) . '" class="js-confirmar" data-confirmar="Ativar este usuário sem a confirmação por e-mail?" title="Aguardando ativação pelo e-mail"><span class="label label-warning">Pendente</span></a>';
+				$selo = '<span class="label label-warning">Pendente</span>';
+				$status_html = ($pode_ativar && !$propria)
+					? '<a href="' . base_url('users/activate/' . $id) . '" class="js-confirmar" data-confirmar="Ativar este usuário sem a confirmação por e-mail? Se ainda não definiu a senha, ele deverá usar &quot;Esqueci minha senha&quot; no login." title="Aguardando ativação pelo e-mail. Clique para ativar sem o e-mail">' . $selo . '</a>'
+					: '<span title="Aguardando ativação pelo e-mail">' . $selo . '</span>';
 			} else {
-				$status_html = '<a href="' . base_url('users/activate/' . $id) . '" class="js-confirmar" data-confirmar="Ativar este usuário?" title="Clique para ativar"><span class="label label-default">' . lang('users_inactive') . '</span></a>';
+				$selo = '<span class="label label-default">' . lang('users_inactive') . '</span>';
+				$status_html = ($pode_ativar && !$propria) ? '<a href="' . base_url('users/activate/' . $id) . '" class="js-confirmar" data-confirmar="Ativar este usuário?" title="Clique para ativar">' . $selo . '</a>' : $selo;
 			}
 
 			$acoes = '<div class="btn-group"><button type="button" class="btn btn-default btn-sm dropdown-toggle" data-toggle="dropdown" aria-expanded="false" title="Ações"><i class="fa fa-ellipsis-v"></i></button>' .

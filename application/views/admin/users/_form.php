@@ -44,6 +44,9 @@ $multiplas_empresas = count($dados_empresa) > 1;
             <?php echo form_hidden('id', (int) $user->id); ?>
             <?php echo form_hidden($csrf); ?>
         <?php } ?>
+        <?php if (!$editando && !empty($vincular_existente_disponivel)) { ?>
+            <input type="hidden" name="vincular_existente" id="vincular_existente" value="0">
+        <?php } ?>
         <div class="row">
             <div class="col-md-8">
 
@@ -417,6 +420,12 @@ $multiplas_empresas = count($dados_empresa) > 1;
             else { aviso.addClass('text-red').text('As senhas não conferem.'); }
         });
         <?php } ?>
+
+        // E-mail já cadastrado em outra empresa: o mesmo formulário vincula o usuário existente (Users::tratar_email_existente).
+        $(document).on('click', '.js-vincular-existente', function() {
+            $('#vincular_existente').val('1');
+            $('#form-user').trigger('submit');
+        });
 
         $('#form-user').on('submit', function(e) {
             var form = this;
