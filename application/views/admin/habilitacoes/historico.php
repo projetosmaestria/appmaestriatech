@@ -156,6 +156,8 @@ $documento = $cliente->cnpj != '' ? $cliente->cnpj : $cliente->cpf;
         $('.js-ver-historico').on('click', function() {
             $('#' + $(this).data('alvo')).toggle();
         });
+        // Vindo do cadastro da filial (atalho "Produtos, dados do APP e tokens"): abre o modal de produtos direto
+        if (/[?&]gerenciar=1(&|$)/.test(window.location.search)) { $('.js-gerenciar-produtos').first().trigger('click'); }
     });
 </script>
 <style type="text/css">

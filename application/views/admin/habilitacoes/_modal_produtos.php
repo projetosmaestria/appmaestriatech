@@ -31,6 +31,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         </div>
                         <div id="habil-novo-form"></div>
                     </div>
+                    <div class="habil-secao" id="habil-contratacao" style="display:none;">
+                        <h5><span class="habil-step">3</span> Token de contratação de produtos</h5>
+                        <p class="help-block habil-of-info">Chave da filial para a API de produtos e contratação (<code>contratacao/produtos</code> e <code>contratacao/contratar</code>). O sistema do cliente a envia com o CNPJ desta filial.</p>
+                        <div id="habil-contratacao-corpo"></div>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -44,6 +49,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     window.addEventListener('load', function() {
         var urlBase = '<?php echo base_url('habilitacoes') ?>/';
         var clienteAtual = null;
+        // Dados do APP, token e implantação (vêm de produtos_cliente)
+        var podeToken = false, implantacaoAndamento = 0, implantacaoProduto = 0, implTimer = null;
         var disponiveis = [];
         var situacoes = {
             vigente: {texto: 'Vigente', classe: 'label-success'},
@@ -225,6 +232,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             if (item.open_finance) {
                 botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas"><i class="fa fa-bank"></i> Contas bancárias</button>'));
             }
+            botoes.append($('<button type="button" class="btn btn-default btn-xs js-app"><i class="fa fa-plug"></i> Dados do APP</button>'));
             if (item.historico.length) {
                 botoes.append($('<button type="button" class="btn btn-link btn-xs js-historico"></button>').text('Histórico (' + item.historico.length + ')'));
             }
@@ -233,6 +241,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
             var editar = el('div', 'habil-card-painel habil-card-editar').hide();
             card.append(editar);
+            card.append(el('div', 'habil-card-painel habil-card-app').hide());
             if (item.open_finance) {
                 card.append(el('div', 'habil-card-painel habil-card-of').hide());
             }
@@ -266,6 +275,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         function renderizar(dados) {
             clienteAtual = dados.cliente;
             disponiveis = dados.disponiveis;
+            podeToken = !!dados.pode_token;
+            implantacaoAndamento = dados.implantacao_andamento || 0;
+            implantacaoProduto = dados.implantacao_produto || 0;
+            montarContratacao(dados.contratacao || {ok: false});
             $('#habil-cliente-nome').text(dados.cliente.nome);
             $('#habil-cliente-detalhe').text(dados.cliente.razao_social && dados.cliente.razao_social !== dados.cliente.nome ? dados.cliente.razao_social : '');
 
@@ -293,6 +306,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         }
 
         function carregar(idCliente, mensagem) {
+            clearInterval(implTimer);
             if (!mensagem) { alerta(); }
             $('#habil-conteudo').hide();
             $('#habil-carregando').show();
@@ -355,20 +369,20 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         modal.on('click', '.js-editar', function() {
             var card = $(this).closest('.habil-card');
             var painel = card.find('.habil-card-editar');
-            card.find('.habil-card-status, .habil-historico, .habil-card-of').hide();
+            card.find('.habil-card-status, .habil-historico, .habil-card-of, .habil-card-app').hide();
             if (painel.is(':visible')) { painel.hide(); return; }
             painel.empty().append(montarFormulario(card.data('item'))).show();
         });
 
         modal.on('click', '.js-status', function() {
             var card = $(this).closest('.habil-card');
-            card.find('.habil-card-editar, .habil-historico, .habil-card-of').hide();
+            card.find('.habil-card-editar, .habil-historico, .habil-card-of, .habil-card-app').hide();
             card.find('.habil-card-status').toggle().find('textarea').focus();
         });
 
         modal.on('click', '.js-historico', function() {
             var card = $(this).closest('.habil-card');
-            card.find('.habil-card-editar, .habil-card-status, .habil-card-of').hide();
+            card.find('.habil-card-editar, .habil-card-status, .habil-card-of, .habil-card-app').hide();
             card.find('.habil-historico').toggle();
         });
 
@@ -420,6 +434,332 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 });
         });
 
+
+        /* ---------------- Dados do APP, token da API e implantação (antes no cadastro da filial) ---------------- */
+
+        function msgErro(xhr, padrao) {
+            var r = xhr && xhr.responseJSON;
+            return (r && (r.mensagem || r.msg)) || padrao;
+        }
+
+        function campoApp(col, nome, rotulo, valor, atributos, ativo) {
+            var grupo = el('div', col + ' form-group');
+            grupo.append(el('label', '', rotulo));
+            var input = $('<input type="text" class="form-control input-sm" autocomplete="off">').attr('name', nome).val(valor || '').prop('disabled', !ativo);
+            if (atributos) { input.attr(atributos); }
+            return grupo.append(input);
+        }
+
+        function montarApp(item) {
+            var ativa = item.situacao !== 'desabilitada';
+            var inst = !!item.instalavel;
+            var painel = $('<div></div>');
+            var form = $('<form class="habil-app-form" autocomplete="off"></form>');
+            form.append(el('div', 'habil-of-subtitulo', 'Dados do APP / API'));
+            form.append(el('p', 'text-muted habil-of-info', inst
+                ? 'Produto do sistema (marcado em Produtos > Permite instalar o sistema): API única (https://api.maestriatech.com.br), com o prefixo do banco e o IP do servidor do cliente.'
+                : 'URL do node e token da API deste produto.'));
+            // Campos numa linha só: instalável = token, prefixo e IP; comum = URL do node e token (o token só para admin/dev)
+            var campos = [];
+            if (!inst) { campos.push(['url_node', 'URL do node', item.url_node, {maxlength: 255, placeholder: 'https://...'}]); }
+            if (podeToken) { campos.push(['token_api', 'Token da API', item.token_api, {maxlength: 255, placeholder: 'Clique em Gerar token da API'}]); }
+            if (inst) {
+                campos.push(['prefixo_banco', 'Prefixo do banco', item.prefixo_banco, {maxlength: 50}]);
+                campos.push(['ip_servidor', 'IP do servidor de banco', item.ip_servidor, {maxlength: 45, placeholder: '127.0.0.1'}]);
+            }
+            var linha = el('div', 'row');
+            $.each(campos, function(i, c) { linha.append(campoApp('col-sm-' + (12 / campos.length), c[0], c[1], c[2], c[3], ativa)); });
+            form.append(linha);
+            var rodape = el('div', 'habil-form-rodape');
+            rodape.append(el('span', 'text-red habil-form-erro'));
+            var gerencia = podeToken && ativa;
+            if (gerencia) {
+                rodape.append($('<button type="button" class="btn btn-default btn-sm js-app-token"></button>')
+                    .attr('title', inst ? 'Gera no banco do cliente o token da API, ativo e com tudo liberado' : 'Gera um token novo (substitui o anterior na hora)')
+                    .append('<i class="fa fa-key"></i> ').append(document.createTextNode(item.token_api ? 'Gerar novo token' : 'Gerar token da API')));
+                if (inst && implantacaoAndamento && implantacaoProduto === item.id_produto) {
+                    rodape.append($('<button type="button" class="btn btn-default btn-sm js-app-implantar"><i class="fa fa-database"></i> Acompanhar implantação</button>'));
+                } else if (inst && !item.prefixo_banco && clienteAtual.pj) {
+                    rodape.append($('<button type="button" class="btn btn-success btn-sm js-app-implantar" title="Cria a base do cliente no servidor e grava prefixo, IP e token"><i class="fa fa-database"></i> Implantar base</button>'));
+                }
+            }
+            if (ativa) {
+                rodape.append($('<button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-check"></i> Salvar dados do APP</button>'));
+            } else {
+                rodape.append(el('span', 'text-muted habil-of-info', 'Produto desabilitado: reabilite para alterar os dados do APP.'));
+            }
+            form.append(rodape);
+            painel.append(form);
+            if (gerencia && inst) {
+                painel.append(montarToken(item).hide());
+                painel.append(montarImplantar().hide());
+            }
+            return painel;
+        }
+
+        function montarToken(item) {
+            var caixa = el('div', 'habil-app-sub habil-app-token');
+            caixa.append(el('div', 'habil-of-subtitulo').append('<i class="fa fa-key"></i> ').append(document.createTextNode('Gerar token da API no banco do cliente')));
+            caixa.append($('<p class="text-muted habil-of-info"></p>').html('Grava no banco do cliente (<code>prefixo_principal.parametro_api_sax</code>) um token novo, ativo e com tudo liberado: todas as empresas, marcas, fornecedores, setores e permissões.'));
+            var linha = el('div', 'row');
+            linha.append(campoApp('col-sm-6', 'tok_prefixo', 'Prefixo do banco *', '', {maxlength: 40, placeholder: 'ex.: cliente'}, true));
+            linha.append(campoApp('col-sm-6', 'tok_ip', 'IP do servidor de banco *', '', {maxlength: 45, placeholder: '192.168.0.10'}, true));
+            caixa.append(linha);
+            caixa.append(el('div', 'alert alert-warning habil-of-alerta habil-tok-substituir', 'Este cliente já tem um token. O novo passa a valer no sistema; o anterior continua no banco do cliente (pode estar em uso por outra integração).').hide());
+            var rodape = el('div', 'habil-form-rodape');
+            rodape.append(el('span', 'text-red habil-form-erro'));
+            rodape.append($('<button type="button" class="btn btn-default btn-sm js-sub-fechar">Cancelar</button>'));
+            rodape.append($('<button type="button" class="btn btn-primary btn-sm js-tok-gerar"><i class="fa fa-key"></i> Gerar token</button>'));
+            return caixa.append(rodape);
+        }
+
+        function montarImplantar() {
+            var caixa = el('div', 'habil-app-sub habil-app-implantar');
+            caixa.append(el('div', 'habil-of-subtitulo').append('<i class="fa fa-database"></i> ').append(document.createTextNode('Implantar base do sistema')));
+            var form = el('div', 'habil-impl-form');
+            form.append(el('p', 'text-muted habil-of-info', 'Cria os bancos do cliente no servidor informado, cadastra a empresa (dados da filial) e o supervisor, e grava o prefixo, o IP e o token da API na habilitação. Não pode ser desfeito por aqui.'));
+            var l1 = el('div', 'row');
+            l1.append(campoApp('col-sm-6', 'impl_prefixo', 'Prefixo do banco *', '', {maxlength: 30, placeholder: 'ex.: clientenovo'}, true));
+            l1.append(campoApp('col-sm-6', 'impl_ip', 'IP do servidor de banco *', '', {maxlength: 45, placeholder: '192.168.0.10'}, true));
+            form.append(l1);
+            var l2 = el('div', 'row');
+            l2.append(el('div', 'col-sm-4 form-group').append(el('label', '', 'Regime tributário *')).append('<select name="impl_regime" class="form-control input-sm"><option value=""></option><option value="S">Simples Nacional</option><option value="N">Regime normal (Presumido/Real)</option></select>'));
+            l2.append(campoApp('col-sm-4', 'impl_ie', 'Inscrição estadual', '', {maxlength: 20}, true));
+            l2.append(campoApp('col-sm-4', 'impl_cnae', 'CNAE', '', {maxlength: 12}, true));
+            form.append(l2);
+            var l3 = el('div', 'row');
+            l3.append(campoApp('col-sm-4', 'impl_ibge', 'Código IBGE do município', '', {maxlength: 7, inputmode: 'numeric'}, true));
+            l3.append(campoApp('col-sm-8', 'impl_complemento', 'Complemento do endereço', '', {maxlength: 60}, true));
+            form.append(l3);
+            form.append($('<h5><strong>Supervisor</strong> <small>(primeiro usuário da empresa)</small></h5>'));
+            var l4 = el('div', 'row');
+            l4.append(campoApp('col-sm-6', 'impl_sup_nome', 'Nome *', '', {maxlength: 50}, true));
+            l4.append(campoApp('col-sm-6', 'impl_sup_email', 'E-mail *', '', {maxlength: 50, type: 'email'}, true));
+            form.append(l4);
+            var l5 = el('div', 'row');
+            l5.append(campoApp('col-sm-6', 'impl_sup_apelido', 'Login (opcional)', '', {maxlength: 20, placeholder: 'em branco: a parte do e-mail antes do @'}, true));
+            l5.append(campoApp('col-sm-6', 'impl_sup_senha', 'Senha provisória *', '', {type: 'password', autocomplete: 'new-password', placeholder: '8+ caracteres, letras e números'}, true));
+            form.append(l5);
+            var rodape = el('div', 'habil-form-rodape');
+            rodape.append(el('span', 'text-red habil-form-erro'));
+            rodape.append($('<button type="button" class="btn btn-default btn-sm js-sub-fechar">Cancelar</button>'));
+            rodape.append($('<button type="button" class="btn btn-success btn-sm js-impl-iniciar"><i class="fa fa-play"></i> Implantar</button>'));
+            form.append(rodape);
+            caixa.append(form);
+            var andamento = el('div', 'habil-impl-andamento').hide();
+            andamento.append(el('p').append(el('strong', 'habil-impl-situacao', 'Aguardando...')));
+            andamento.append(el('ul', 'list-unstyled habil-impl-etapas'));
+            andamento.append(el('div', 'alert alert-warning habil-of-alerta habil-impl-avisos').hide());
+            andamento.append(el('div', 'alert alert-danger habil-of-alerta habil-impl-falha').hide());
+            caixa.append(andamento);
+            return caixa;
+        }
+
+        var iconesImpl = {aguardando: 'fa-circle-o text-muted', executando: 'fa-spinner fa-spin text-blue', ok: 'fa-check text-green', aviso: 'fa-exclamation-triangle text-yellow', ignorado: 'fa-minus text-muted', erro: 'fa-times text-red'};
+        function acompanharImplantacao(caixa, id) {
+            caixa.find('.habil-impl-form').hide();
+            caixa.find('.habil-impl-andamento').show();
+            var consultar = function() {
+                $.getJSON(urlBase + 'implantacao_saxweb_status/' + id).done(function(r) {
+                    var etapas = caixa.find('.habil-impl-etapas').empty();
+                    $.each(r.etapas || [], function(i, e) {
+                        etapas.append($('<li>').append($('<i class="fa fa-fw">').addClass(iconesImpl[e.situacao] || 'fa-circle-o')).append(' ').append(document.createTextNode(e.nome + (e.detalhe ? ' — ' + e.detalhe : ''))));
+                    });
+                    var rotulo = {aguardando: 'Aguardando...', executando: 'Implantando...', concluido: 'Concluída', erro: 'Falhou'}[r.situacao] || r.situacao;
+                    caixa.find('.habil-impl-situacao').text(rotulo + (r.prefixo ? ' (' + r.prefixo + ')' : ''));
+                    caixa.find('.habil-impl-avisos').toggle(!!(r.avisos && r.avisos.length)).text((r.avisos || []).join(' | '));
+                    if (r.situacao === 'erro') {
+                        clearInterval(implTimer);
+                        caixa.find('.habil-impl-falha').text(r.erro || 'A implantação falhou.').show();
+                    } else if (r.situacao === 'concluido' && r.aplicada) {
+                        clearInterval(implTimer);
+                        aposGravar('Base implantada. Login do supervisor: ' + (r.login || '') + ' (senha provisória informada; ele troca no primeiro acesso). Prefixo, IP e token da API gravados na habilitação do produto.');
+                    }
+                });
+            };
+            clearInterval(implTimer);
+            consultar();
+            implTimer = setInterval(consultar, 4000);
+        }
+
+        modal.on('click', '.js-app', function() {
+            var card = $(this).closest('.habil-card');
+            var painel = card.find('.habil-card-app');
+            card.find('.habil-card-editar, .habil-card-status, .habil-historico, .habil-card-of').hide();
+            if (painel.is(':visible')) { painel.hide(); return; }
+            painel.empty().append(montarApp(card.data('item'))).show();
+        });
+
+        modal.on('submit', '.habil-app-form', function(event) {
+            event.preventDefault();
+            var form = $(this);
+            var item = form.closest('.habil-card').data('item');
+            var erro = form.find('.habil-form-erro').text('');
+            var botao = form.find('button[type="submit"]').prop('disabled', true);
+            var dados = {id_habilitacao: item.id};
+            form.find('input[name]').each(function() { dados[this.name] = $(this).val(); });
+            $.post(urlBase + 'salvar_dados_app', dados, null, 'json')
+                .done(function(r) { aposGravar(r.msg); })
+                .fail(function(xhr) {
+                    erro.text(msgErro(xhr, 'Não foi possível salvar os dados do APP.'));
+                    botao.prop('disabled', false);
+                });
+        });
+
+        modal.on('click', '.js-sub-fechar', function() {
+            $(this).closest('.habil-app-sub').hide();
+        });
+
+        function avisarToken(texto) {
+            aposGravar('Token da API gerado e gravado.');
+            if (window.Swal) {
+                Swal.fire({icon: 'success', title: 'Token gerado com sucesso', text: texto, confirmButtonText: 'OK'});
+            } else {
+                alert(texto);
+            }
+        }
+
+        modal.on('click', '.js-app-token', function() {
+            var botao = $(this);
+            var card = botao.closest('.habil-card');
+            var item = card.data('item');
+            var form = card.find('.habil-app-form');
+            if (!item.instalavel) {
+                // Produto comum: token aleatório gravado direto na habilitação (substitui o anterior na hora)
+                var erro = form.find('.habil-form-erro').text('');
+                if ($.trim(form.find('input[name="token_api"]').val()) !== '' && !window.confirm('Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) { return; }
+                botao.prop('disabled', true);
+                $.post(urlBase + 'gerar_token_api', {id_habilitacao: item.id}, null, 'json')
+                    .done(function(r) {
+                        if (!r || !r.ok) { erro.text((r && r.mensagem) || 'Não foi possível gerar o token.'); botao.prop('disabled', false); return; }
+                        avisarToken('O token da API de ' + item.produto + ' foi gerado e gravado nos Dados do APP. O anterior deixou de valer.');
+                    })
+                    .fail(function(xhr) { erro.text(msgErro(xhr, 'Não foi possível gerar o token.')); botao.prop('disabled', false); });
+                return;
+            }
+            var caixa = card.find('.habil-app-token');
+            card.find('.habil-app-implantar').hide();
+            caixa.find('input[name="tok_prefixo"]').val($.trim(form.find('input[name="prefixo_banco"]').val()));
+            caixa.find('input[name="tok_ip"]').val($.trim(form.find('input[name="ip_servidor"]').val()));
+            caixa.find('.habil-tok-substituir').toggle($.trim(form.find('input[name="token_api"]').val()) !== '');
+            caixa.find('.habil-form-erro').text('');
+            caixa.show();
+        });
+
+        modal.on('click', '.js-tok-gerar', function() {
+            var botao = $(this);
+            var caixa = botao.closest('.habil-app-token');
+            var item = caixa.closest('.habil-card').data('item');
+            var erro = caixa.find('.habil-form-erro').text('');
+            var prefixo = $.trim(caixa.find('input[name="tok_prefixo"]').val());
+            var ip = $.trim(caixa.find('input[name="tok_ip"]').val());
+            // Prefixo e IP obrigatórios: o token é gravado no banco do cliente
+            var faltam = [];
+            if (!prefixo) { faltam.push('o prefixo do banco'); }
+            if (!ip) { faltam.push('o IP do servidor de banco'); }
+            if (faltam.length) { erro.text('Informe ' + faltam.join(' e ') + '.'); return; }
+            botao.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Gerando...');
+            $.post(urlBase + 'gerar_token_api', {id_habilitacao: item.id, prefixo: prefixo, ip: ip}, null, 'json')
+                .done(function(r) {
+                    if (!r || !r.ok) { erro.text((r && r.mensagem) || 'Não foi possível gerar o token.'); return; }
+                    // O servidor já gravou token, prefixo e IP na habilitação: recarrega os cards
+                    avisarToken('O token da API foi gerado no banco do cliente e gravado nos Dados do APP de ' + item.produto + ' (prefixo ' + r.prefixo + ', IP ' + r.ip + ').');
+                })
+                .fail(function(xhr) { erro.text(msgErro(xhr, 'Não foi possível gerar o token.')); })
+                .always(function() { botao.prop('disabled', false).html('<i class="fa fa-key"></i> Gerar token'); });
+        });
+
+        modal.on('click', '.js-app-implantar', function() {
+            var card = $(this).closest('.habil-card');
+            var item = card.data('item');
+            var caixa = card.find('.habil-app-implantar');
+            card.find('.habil-app-token').hide();
+            caixa.find('.habil-form-erro').text('');
+            caixa.show();
+            if (implantacaoAndamento && implantacaoProduto === item.id_produto) { acompanharImplantacao(caixa, implantacaoAndamento); }
+        });
+
+        modal.on('click', '.js-impl-iniciar', function() {
+            var botao = $(this);
+            var caixa = botao.closest('.habil-app-implantar');
+            var item = caixa.closest('.habil-card').data('item');
+            var erro = caixa.find('.habil-impl-form .habil-form-erro').text('');
+            var valor = function(nome) { return caixa.find('[name="' + nome + '"]').val(); };
+            botao.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Enviando...');
+            $.post(urlBase + 'implantar_saxweb', {
+                id_habilitacao: item.id,
+                prefixo: valor('impl_prefixo'), ip: valor('impl_ip'), regime: valor('impl_regime'),
+                inscricao_estadual: valor('impl_ie'), cnae: valor('impl_cnae'), codigo_ibge: valor('impl_ibge'), complemento: valor('impl_complemento'),
+                supervisor_nome: valor('impl_sup_nome'), supervisor_email: valor('impl_sup_email'), supervisor_apelido: valor('impl_sup_apelido'), supervisor_senha: valor('impl_sup_senha')
+            }, null, 'json').done(function(r) {
+                caixa.find('[name="impl_sup_senha"]').val('');
+                if (r && r.ok) { implantacaoAndamento = r.implantacao_id; implantacaoProduto = item.id_produto; acompanharImplantacao(caixa, r.implantacao_id); } else { erro.text((r && r.mensagem) || 'Não foi possível iniciar.'); }
+            }).fail(function(xhr) {
+                var r = xhr.responseJSON;
+                if (r && r.implantacao_id) { implantacaoAndamento = r.implantacao_id; implantacaoProduto = item.id_produto; }
+                erro.text(msgErro(xhr, 'Não foi possível iniciar a implantação.'));
+            }).always(function() { botao.prop('disabled', false).html('<i class="fa fa-play"></i> Implantar'); });
+        });
+
+        modal.on('hidden.bs.modal', function() { clearInterval(implTimer); });
+
+        /* ---------------- Token de contratação de produtos da filial (admin e desenvolvedor) ---------------- */
+
+        function montarContratacao(c) {
+            var secao = $('#habil-contratacao').toggle(!!c.ok);
+            var corpo = $('#habil-contratacao-corpo').empty();
+            if (!c.ok) { return; }
+            var situacao = el('p', 'habil-contratacao-situacao');
+            if (c.ativo) {
+                situacao.append(el('span', 'label label-success', 'Ativo'), ' começa com ', el('code', '', c.prefixo + '…'), document.createTextNode(', gerado em ' + c.gerado_em + '.'));
+            } else {
+                situacao.append(el('span', 'label label-default', 'Sem token'), document.createTextNode(' a filial ainda não pode consultar nem contratar produtos pela API.'));
+            }
+            corpo.append(situacao);
+            var novo = el('div', 'input-group input-group-sm habil-contratacao-novo').hide();
+            novo.append('<input type="text" class="form-control" readonly autocomplete="off">');
+            novo.append($('<span class="input-group-btn"></span>').append($('<button type="button" class="btn btn-default js-ct-copiar" title="Copiar token"><i class="fa fa-copy"></i> Copiar</button>')));
+            corpo.append(novo);
+            corpo.append(el('p', 'text-green habil-of-info habil-contratacao-aviso', 'Token gerado. Copie agora: por segurança, ele não será mostrado de novo.').hide());
+            var botoes = el('div', 'habil-of-l1');
+            botoes.append($('<button type="button" class="btn btn-primary btn-xs js-ct-gerar"></button>').attr('data-ativo', c.ativo ? '1' : '0').append('<i class="fa fa-key"></i> ').append(document.createTextNode(c.ativo ? 'Gerar novo token' : 'Gerar token')));
+            if (c.ativo) { botoes.append($('<button type="button" class="btn btn-default btn-xs js-ct-revogar"><i class="fa fa-ban"></i> Revogar</button>')); }
+            corpo.append(botoes);
+            secao.show();
+        }
+
+        modal.on('click', '.js-ct-gerar', function() {
+            var botao = $(this);
+            if (String(botao.data('ativo')) === '1' && !window.confirm('Já existe um token para esta filial. Gerar um novo invalida o anterior na hora. Continuar?')) { return; }
+            botao.prop('disabled', true);
+            $.post(urlBase + 'gerar_token_contratacao', {id_cliente: clienteAtual.id}, null, 'json')
+                .done(function(r) {
+                    if (!r || !r.ok || !r.token) { alerta('danger', (r && r.mensagem) || 'Não foi possível gerar o token.'); return; }
+                    montarContratacao({ok: true, ativo: true, prefixo: r.token.substr(0, 8), gerado_em: 'agora'});
+                    var corpo = $('#habil-contratacao-corpo');
+                    corpo.find('.habil-contratacao-novo').show().find('input').val(r.token);
+                    corpo.find('.habil-contratacao-aviso').show();
+                })
+                .fail(function(xhr) { alerta('danger', msgErro(xhr, 'Não foi possível gerar o token.')); })
+                .always(function() { botao.prop('disabled', false); });
+        });
+
+        modal.on('click', '.js-ct-revogar', function() {
+            var botao = $(this);
+            if (!window.confirm('Revogar o token de contratação? O sistema do cliente perde o acesso à API na hora.')) { return; }
+            botao.prop('disabled', true);
+            $.post(urlBase + 'revogar_token_contratacao', {id_cliente: clienteAtual.id}, null, 'json')
+                .done(function(r) { if (r && r.ok) { montarContratacao({ok: true, ativo: false}); } })
+                .fail(function(xhr) { alerta('danger', msgErro(xhr, 'Não foi possível revogar o token.')); })
+                .always(function() { botao.prop('disabled', false); });
+        });
+
+        modal.on('click', '.js-ct-copiar', function() {
+            var campo = $(this).closest('.input-group').find('input')[0];
+            campo.select();
+            if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(campo.value); } else { document.execCommand('copy'); }
+            $(this).find('i').attr('class', 'fa fa-check');
+        });
 
         /* ---------------- Open Finance: contas bancárias do cliente (chamado 52445) ---------------- */
 
@@ -495,7 +835,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         modal.on('click', '.js-of-contas', function() {
             var card = $(this).closest('.habil-card');
             var painel = card.find('.habil-card-of');
-            card.find('.habil-card-editar, .habil-card-status, .habil-historico').hide();
+            card.find('.habil-card-editar, .habil-card-status, .habil-historico, .habil-card-app').hide();
             if (painel.is(':visible')) { painel.hide(); return; }
             painel.show();
             ofCarregar(painel);
@@ -600,4 +940,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .habil-of-form { margin-top: 10px; padding-top: 8px; border-top: 1px solid #eef0f2; }
     .habil-of-subtitulo { font-weight: 600; margin-bottom: 6px; }
     .habil-of-alerta { margin-bottom: 8px; padding: 8px 12px; word-break: break-all; }
+    .habil-app-form .form-group { margin-bottom: 8px; }
+    .habil-app-form label, .habil-app-sub label { font-weight: 600; font-size: 12px; }
+    .habil-app-sub { margin-top: 10px; padding: 10px 12px; background: #f7f9fb; border: 1px solid #e3e8ee; border-radius: 4px; }
+    .habil-app-sub .form-group { margin-bottom: 8px; }
+    .habil-impl-etapas { margin-bottom: 8px; font-size: 12px; }
+    .habil-contratacao-situacao { margin-bottom: 8px; }
+    .habil-contratacao-novo { max-width: 520px; margin-bottom: 6px; }
 </style>

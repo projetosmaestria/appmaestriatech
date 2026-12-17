@@ -206,7 +206,7 @@ class Habilitacoes_model extends CI_Model {
     {
         $alerta = (int) self::DIAS_ALERTA;
         $habilitacoes = $this->db->select("hp.id, hp.id_produto, hp.periodo_inicio, hp.periodo_fim, hp.status, hp.demonstracao, hp.contrato_sax,
-                hp.data_cadastro, hp.data_atualizacao, p.nome AS produto, p.aplicacao,
+                hp.url_node, hp.token_api, hp.prefixo_banco, hp.ip_servidor, hp.data_cadastro, hp.data_atualizacao, p.nome AS produto, p.aplicacao,
                 CONCAT_WS(' ', uc.first_name, uc.last_name) AS cadastrado_por_nome,
                 CONCAT_WS(' ', ua.first_name, ua.last_name) AS atualizado_por_nome,
                 DATEDIFF(hp.periodo_fim, CURDATE()) AS dias_restantes,
