@@ -24,8 +24,10 @@ class Open_finance_xkey {
     const DIAS_PRIMEIRA = 90;
     const DIAS_FOLGA = 3;
     const HORAS_PROTOCOLO = 6;
-    const TRAVA_LIMITE = 'maestriatech_open_finance_contas';
-    const TRAVA_ROTINA = 'maestriatech_open_finance_rotina';
+    const TRAVA_LIMITE = 'xkeysti_open_finance_contas';
+    const TRAVA_ROTINA = 'xkeysti_open_finance_rotina';
+    // situacao_banco da conta revogada pelo cliente na API (inativa, vaga liberada; ver revogar/reativar_revogada)
+    const REVOGADA_CLIENTE = 'REVOGADA_CLIENTE';
 
     private $CI;
 
@@ -505,8 +507,12 @@ class Open_finance_xkey {
      * Revoga a conexão do Open Finance da conta na TecnoSpeed (PUT /account/{hash}/openfinance/revoke com
      * revokeAndDisable = false): remove o consentimento atual (ex.: autorizado na conta errada) e devolve o link novo
      * para o titular autorizar de novo, no mesmo hash. A conta volta a esperar o consentimento.
+     *
+     * $liberar_vaga (revogação pelo cliente na API): a conta fica inativa e REVOGADA_CLIENTE, deixa de ocupar vaga e o
+     * cliente pode cadastrar outra. O POST api/open_finance/conta da mesma conta a reativa sozinho, se houver vaga
+     * (reativar_revogada); a conta inativada pela Xkey continua só com a Xkey.
      */
-    public function revogar($conta, $user_id)
+    public function revogar($conta, $user_id, $liberar_vaga = false)
     {
         $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($conta->account_hash) . '/openfinance/revoke', $conta->cnpj_pagador,
             array('revokeAndDisable' => false));
@@ -528,15 +534,54 @@ class Open_finance_xkey {
         if ($link !== '') {
             $campos['link_conector'] = $link;
         }
+        if ($liberar_vaga) {
+            $campos['situacao'] = 'I';
+            $campos['situacao_banco'] = self::REVOGADA_CLIENTE;
+            $campos['sinc_situacao'] = null;
+            $campos['sinc_mensagem'] = 'Revogada pelo cliente: a vaga foi liberada. Cadastrar a mesma conta de novo a reativa, se houver vaga.';
+        }
         $this->CI->of_contas->alterar($conta->id, $campos);
         $this->CI->of_contas->guardar_hash(array('account_hash' => $conta->account_hash, 'conta_id' => (int) $conta->id, 'cnpj_pagador' => $conta->cnpj_pagador,
             'banco' => $conta->banco, 'agencia' => $conta->agencia, 'conta' => $conta->conta, 'link_conector' => $link,
             'status_tecnospeed' => 'PENDENTE', 'origem' => 'CORRECAO'));
-        $mensagem = 'Conexão revogada na TecnoSpeed (mesmo hash). ' . ($link !== '' ? 'Envie o link novo ao titular para autorizar de novo.'
-            : 'A TecnoSpeed não devolveu o link novo' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.');
+        if ($liberar_vaga) {
+            $mensagem = 'Conexão revogada na TecnoSpeed e conta inativada: a vaga foi liberada para cadastrar outra conta.';
+        } else {
+            $mensagem = 'Conexão revogada na TecnoSpeed (mesmo hash). ' . ($link !== '' ? 'Envie o link novo ao titular para autorizar de novo.'
+                : 'A TecnoSpeed não devolveu o link novo' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.');
+        }
         $this->log()->registrar(array('acao' => 'Conexão revogada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
-            'documento' => $conta->cnpj_pagador, 'mensagem' => $mensagem, 'detalhe' => array('resposta' => $j)));
+            'documento' => $conta->cnpj_pagador, 'mensagem' => $mensagem, 'detalhe' => array('resposta' => $j, 'vaga_liberada' => (bool) $liberar_vaga)));
         return array('mensagem' => $mensagem, 'link' => $link);
+    }
+
+    /**
+     * Conta revogada pelo cliente na API (REVOGADA_CLIENTE) cadastrada de novo: reativa no mesmo hash, só com vaga
+     * (409 sem vaga), e volta a esperar o consentimento com o link guardado na revogação.
+     */
+    public function reativar_revogada($conta)
+    {
+        if (!$this->CI->of_contas->travar(self::TRAVA_LIMITE)) {
+            throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.', 409);
+        }
+        try {
+            $uso = $this->uso($conta->grupo);
+            if ($uso['falha'] !== '') {
+                throw new RuntimeException('Não foi possível contar as contas do SAX Web ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
+            }
+            if ($uso['usadas'] + 1 > $uso['limite']) {
+                throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas']
+                    . ' já está(ão) em uso. Revogue uma conta para liberar a vaga ou peça à Xkey para aumentar a quantidade.', 409);
+            }
+            $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P',
+                'sinc_mensagem' => 'Reativada pelo cliente: aguardando o titular autorizar pelo link.', 'pausa_ate' => null,
+                'alterada_em' => date('Y-m-d H:i:s')));
+            $this->log()->registrar(array('acao' => 'Conta reativada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
+                'documento' => $conta->cnpj_pagador, 'mensagem' => 'Conta revogada pelo cliente cadastrada de novo: reativada (ocupa vaga de novo).'));
+        } finally {
+            $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
+        }
+        return $this->CI->of_contas->por_id($conta->id);
     }
 
     // GET /account/{hash}: os dados da conta (com accountHash) ou null
@@ -614,7 +659,13 @@ class Open_finance_xkey {
             if ($uso['usadas'] + 1 > $uso['limite']) {
                 throw new RuntimeException('Sem vaga para reativar: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso.');
             }
-            $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'pausa_ate' => null, 'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => (int) $user_id ?: null));
+            $campos = array('situacao' => 'A', 'pausa_ate' => null, 'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => (int) $user_id ?: null);
+            if ($conta->situacao_banco === self::REVOGADA_CLIENTE) {
+                // Revogada pelo cliente: o consentimento foi removido, volta a esperar o titular autorizar
+                $campos['situacao_banco'] = 'AGUARDANDO_CONSENTIMENTO';
+                $campos['sinc_situacao'] = 'P';
+            }
+            $this->CI->of_contas->alterar($conta->id, $campos);
             $this->log()->registrar(array('acao' => 'Conta reativada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
                 'documento' => $conta->cnpj_pagador, 'mensagem' => 'Conta reativada (ocupa vaga de novo).'));
         } finally {
@@ -980,7 +1031,7 @@ class Open_finance_xkey {
 
     public function rotulo_situacao($s)
     {
-        $rotulos = array('AGUARDANDO_CONSENTIMENTO' => 'aguardando o consentimento no banco', 'PENDENTE_VALIDACAO' => 'pendente de validação pelo banco', 'LIBERADO' => 'liberado');
+        $rotulos = array('AGUARDANDO_CONSENTIMENTO' => 'aguardando o consentimento no banco', 'PENDENTE_VALIDACAO' => 'pendente de validação pelo banco', 'LIBERADO' => 'liberado', self::REVOGADA_CLIENTE => 'revogada pelo cliente (vaga liberada)');
         return isset($rotulos[$s]) ? $rotulos[$s] : strtolower(str_replace('_', ' ', (string) $s));
     }
 

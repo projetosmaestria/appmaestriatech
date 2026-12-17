@@ -72,6 +72,7 @@ não precisa vir).
 | Não cadastrada | 201 | `aguardando_consentimento` | `link_conector` para o titular abrir e dar o consentimento no banco |
 | Cadastrada, o banco ainda não liberou | 200 | `aguardando_banco` | o mesmo `link_conector` (não cria outro cadastro) |
 | Liberada | 200 | `liberada` | `extrato` do período e o `saldo` da conta |
+| Revogada pelo cliente (`POST /revogar`) | 200 | `aguardando_consentimento` | reativada se houver vaga (409 sem vaga), com o `link_conector` |
 | Inativa (vaga liberada pela Xkey) | 409 | | mensagem para pedir a reativação à Xkey |
 
 Cadastro repetido: a mesma conta (banco, agência e conta comparados sem o dígito e sem zeros à esquerda: "4340-0" = "4340",
@@ -122,8 +123,8 @@ Só o extrato de uma conta do CNPJ (`conta` = `id` de `contas`), no mesmo format
 
 ## POST /api/open_finance/revogar
 
-Revoga a autorização atual da conta na TecnoSpeed e devolve um **link novo** para o titular autorizar de novo, no mesmo
-cadastro (não cria outra conta nem ocupa outra vaga). Use quando a conta foi autorizada errada (ex.: no Nubank, na conta
+Revoga a autorização da conta na TecnoSpeed, **inativa a conta e libera a vaga na hora**: o cliente já pode cadastrar
+outra conta no lugar. Use quando não vai mais usar a conta, quando ela foi autorizada errada (ex.: no Nubank, na conta
 pessoal em vez da PJ), quando o banco recusou a conexão ou quando o titular precisa refazer o consentimento.
 
 Corpo (JSON), um dos dois:
@@ -133,14 +134,17 @@ Corpo (JSON), um dos dois:
 | `conta` (id devolvido em `contas`) | `{ "conta": 12 }` |
 | `banco`, `agencia`, `conta` (número da conta) | `{ "banco": "260", "agencia": "0001", "conta": "385493950" }` |
 
-Resposta 200: `situacao` = `aguardando_consentimento`, `link_conector` (o link novo) e `conta`. Depois:
+Resposta 200: `situacao` = `revogada`, `conta` (inativa, `situacao_banco` = `REVOGADA_CLIENTE`) e `vagas` (limite, em uso
+e livres já sem esta conta). Peça ao titular para cancelar também o compartilhamento antigo no app do banco (Open Finance >
+Meus compartilhamentos).
 
-1. o titular cancela o compartilhamento antigo no app do banco (Open Finance > Meus compartilhamentos);
-2. abre o `link_conector` novo e autoriza na conta certa (conta de empresa: entrar pelo perfil/opção PJ);
-3. em até 30 minutos a rotina confere a liberação e o extrato volta a chegar.
+Para usar a **mesma conta** de novo (ex.: refazer o consentimento na conta certa), chame `POST /conta` com ela outra vez:
+a conta é reativada no mesmo cadastro (não cria outra na TecnoSpeed), volta a ocupar uma vaga e a resposta traz o
+`link_conector` para o titular autorizar; sem vaga, 409. Em até 30 minutos depois da autorização a rotina confere a
+liberação e o extrato volta a chegar.
 
-No máximo uma revogação por conta a cada 10 minutos (429 com o aviso; o link da revogação anterior continua em
-`link_conector` no `GET contas`). Conta inativa: 409; conta que não é do `X-Cnpj`/token: 404.
+No máximo uma revogação por conta a cada 10 minutos (429). Conta já revogada: 409 (a vaga já está liberada); conta
+inativada pela Xkey: 409 (só a Xkey reativa); conta que não é do `X-Cnpj`/token: 404.
 
 ## Erros
 

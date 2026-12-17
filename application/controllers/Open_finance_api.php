@@ -18,9 +18,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *        X-Cnpj não é da unidade do token nem de uma filial dela (a TecnoSpeed pede o nome do titular).
  *   GET  api/open_finance/contas   contas do titular do X-Cnpj cadastradas com o token (situação, link, saldo) e as vagas.
  *   GET  api/open_finance/extrato?conta=<id>&inicio=&fim=   só o extrato de uma conta do titular do X-Cnpj.
- *   POST api/open_finance/revogar  { conta: <id> } ou { banco, agencia, conta }   revoga a autorização atual da conta na
- *        TecnoSpeed (ex.: autorizada na conta errada) e devolve o link novo para o titular autorizar de novo (mesmo
- *        cadastro). No máximo uma revogação por conta a cada MINUTOS_ENTRE_REVOGACOES.
+ *   POST api/open_finance/revogar  { conta: <id> } ou { banco, agencia, conta }   revoga a autorização da conta na
+ *        TecnoSpeed, inativa a conta e libera a vaga na hora (o cliente pode cadastrar outra). Cadastrar a mesma conta de
+ *        novo (POST conta) a reativa no mesmo cadastro, se houver vaga, e devolve o link para o titular autorizar. No
+ *        máximo uma revogação por conta a cada MINUTOS_ENTRE_REVOGACOES. A conta inativada pela Xkey só a Xkey reativa.
  *
  * Só lê o que a rotina automática (crons open_finance, Open_finance_xkey::rotina) gravou: a única chamada à TecnoSpeed
  * daqui é o cadastro da conta nova (o mesmo do card da habilitação). Documentação: docs/open_finance_api.md.
@@ -101,6 +102,22 @@ class Open_finance_api extends CI_Controller {
         }
         if ((int) $conta->unidade_id !== (int) $this->unidade->id) {
             $this->erro(409, 'Esta conta já está cadastrada no Open Finance com o token de outra unidade.');
+            return;
+        }
+        // Conta que o próprio cliente revogou (vaga liberada): cadastrar de novo reativa no mesmo hash, se houver vaga
+        if ($conta->situacao !== 'A' && $conta->situacao_banco === Open_finance_xkey::REVOGADA_CLIENTE) {
+            try {
+                $conta = $this->open_finance_xkey->reativar_revogada($conta);
+            } catch (RuntimeException $e) {
+                $this->erro($e->getCode() >= 400 ? $e->getCode() : 409, $e->getMessage(), array('conta' => $this->conta_json($conta)));
+                return;
+            }
+            $this->responder(array(
+                'situacao' => 'aguardando_consentimento',
+                'mensagem' => 'A conta revogada foi reativada e voltou a ocupar uma vaga. O titular precisa abrir o link e dar o consentimento no banco.',
+                'link_conector' => (string) $conta->link_conector,
+                'conta' => $this->conta_json($conta),
+            ));
             return;
         }
         // Cadastro repetido de conta ainda não liberada: confere na TecnoSpeed (no máximo a cada 30 minutos) se outro
@@ -202,6 +219,10 @@ class Open_finance_api extends CI_Controller {
             $this->erro(404, 'Conta não encontrada para este CNPJ e token.');
             return;
         }
+        if ($conta->situacao !== 'A' && $conta->situacao_banco === Open_finance_xkey::REVOGADA_CLIENTE) {
+            $this->erro(409, 'Esta conta já foi revogada e a vaga já está liberada. Para usá-la de novo, cadastre-a outra vez (POST conta).', array('conta' => $this->conta_json($conta)));
+            return;
+        }
         if ($conta->situacao !== 'A') {
             $this->erro(409, 'Esta conta está inativa no Xkey Chamados: peça à Xkey para reativá-la.', array('conta' => $this->conta_json($conta)));
             return;
@@ -219,17 +240,21 @@ class Open_finance_api extends CI_Controller {
         }
         @set_time_limit(180);
         try {
-            $r = $this->open_finance_xkey->revogar($conta, null);
+            // Revogação pelo cliente: a conta fica inativa e a vaga é liberada na hora
+            $r = $this->open_finance_xkey->revogar($conta, null, true);
         } catch (RuntimeException $e) {
             $this->erro($e->getCode() >= 400 ? $e->getCode() : 422, $e->getMessage(), array('conta' => $this->conta_json($conta)));
             return;
         }
         $conta = $this->of_contas->por_id($conta->id);
+        $licenca = $this->of_contas->licenca($this->grupo);
+        $em_uso = $this->of_contas->ativas($this->grupo);
         $this->responder(array(
-            'situacao' => 'aguardando_consentimento',
-            'mensagem' => $r['mensagem'] . ' Peça ao titular para cancelar também o compartilhamento antigo no app do banco antes de autorizar.',
-            'link_conector' => (string) $r['link'],
+            'situacao' => 'revogada',
+            'mensagem' => $r['mensagem'] . ' Para usar esta mesma conta de novo, cadastre-a outra vez (POST conta): ela é reativada se houver vaga e devolve o link para o titular autorizar.'
+                . ' Peça ao titular para cancelar também o compartilhamento antigo no app do banco.',
             'conta' => $this->conta_json($conta),
+            'vagas' => array('limite' => (int) $licenca['limite'], 'em_uso' => $em_uso, 'livres' => max(0, (int) $licenca['limite'] - $em_uso)),
         ));
     }
 
