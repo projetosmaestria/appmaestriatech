@@ -46,8 +46,10 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
     .anexo-list .anexo-nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .anexo-list .anexo-info { color: #888; font-size: 12px; white-space: nowrap; }
     .anexo-list li.is-invalid .anexo-info { color: #a94442; }
-    /* Solicitante com busca dentro do input-group, ao lado do botão de novo solicitante */
-    .input-group > .fstElement { display: table-cell; width: 100%; vertical-align: top; }
+    /* Solicitante: busca (Fastselect) igual à de responsável e programador, com o botão de novo solicitante ao lado */
+    .solicitante-linha { display: flex; align-items: flex-start; gap: 6px; }
+    .solicitante-linha > .fstElement { flex: 1 1 auto; min-width: 0; }
+    .solicitante-linha > .btn { flex: 0 0 auto; height: 34px; }
     .swal-novo-solicitante { text-align: left; margin-top: 10px; }
     .swal-novo-solicitante .form-group { margin-bottom: 12px; }
     .swal-novo-solicitante label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
@@ -207,13 +209,11 @@ $anexo_max_kb = (int) $anexo_config['max_size'];
                                 <?php if (@$dono): ?>
                                     <div class="form-group<?php echo $field_error_class('dono'); ?>">
                                         <label for="dono">Solicitante</label>
-                                        <div class="input-group">
+                                        <div class="solicitante-linha">
                                             <?php echo form_dropdown($dono); ?>
-                                            <span class="input-group-btn">
-                                                <button type="button" class="btn btn-default btn-flat" id="btn-novo-solicitante" title="Cadastrar novo solicitante">
-                                                    <i class="fa fa-user-plus"></i>
-                                                </button>
-                                            </span>
+                                            <button type="button" class="btn btn-default" id="btn-novo-solicitante" title="Cadastrar novo solicitante">
+                                                <i class="fa fa-user-plus"></i>
+                                            </button>
                                         </div>
                                         <p class="help-block">Usuário do cliente que pediu o chamado. Em branco, fica você. Não está na lista? Cadastre pelo <i class="fa fa-user-plus"></i>.</p>
                                     </div>
