@@ -1,4 +1,4 @@
--- Open Finance pela API do Xkey Chamados (chamado 52445): o Xkey Chamados vira a ponte do extrato bancário para
+-- Open Finance pela API do MaestriaTech (chamado 52445): o MaestriaTech vira a ponte do extrato bancário para
 -- qualquer sistema. Cada unidade (filial, CNPJ) com o produto "SAX - OpenFinance" habilitado tem um token; com o CNPJ e
 -- o token, o sistema chama api/open_finance/conta com banco, agência e conta:
 --   - conta não cadastrada: cadastra na TecnoSpeed (dentro da quantidade de contas da habilitação) e devolve o link do
@@ -22,4 +22,4 @@ CREATE TABLE IF NOT EXISTS `open_finance_tokens` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_of_tokens_unidade` (`unidade_id`),
     UNIQUE KEY `uk_of_tokens_token` (`token`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 COMMENT='Token da API do Open Finance do Xkey Chamados, um por unidade (CNPJ)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8 COMMENT='Token da API do Open Finance do MaestriaTech, um por unidade (CNPJ)';

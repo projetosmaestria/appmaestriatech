@@ -23,7 +23,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             <div class="row">
                 <div class="col-md-3 col-sm-6"><a href="#" class="of-kpi" data-filtro="pagadores"><span>Pagadores ativos</span><strong class="text-light-blue" id="of-kpi-pagadores">–</strong><small>na TecnoSpeed</small></a></div>
                 <div class="col-md-3 col-sm-6"><div class="of-kpi"><span>Contas ativas</span><strong class="text-green" id="of-kpi-contas">–</strong><small id="of-kpi-contas-detalhe">na TecnoSpeed</small></div></div>
-                <div class="col-md-3 col-sm-6"><div class="of-kpi"><span>Habilitações ativas</span><strong class="text-purple" id="of-kpi-habilitacoes">–</strong><small id="of-kpi-habilitacoes-detalhe">no Xkey Chamados</small></div></div>
+                <div class="col-md-3 col-sm-6"><div class="of-kpi"><span>Habilitações ativas</span><strong class="text-purple" id="of-kpi-habilitacoes">–</strong><small id="of-kpi-habilitacoes-detalhe">no MaestriaTech</small></div></div>
                 <div class="col-md-3 col-sm-6"><a href="#" class="of-kpi" data-filtro="divergencias"><span>Divergências</span><strong class="text-red" id="of-kpi-divergencias">–</strong><small id="of-kpi-divergencias-detalhe">para conferir</small></a></div>
             </div>
 
@@ -56,8 +56,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                                 <th style="width:165px">CNPJ</th>
                                 <th>Unidade</th>
                                 <th class="text-center" style="width:120px">Contas ativas TecnoSpeed</th>
-                                <th class="text-center" style="width:110px">Habilitações Xkey</th>
-                                <th class="text-center" style="width:120px">Habilitações ativas Xkey</th>
+                                <th class="text-center" style="width:110px">Habilitações MaestriaTech</th>
+                                <th class="text-center" style="width:120px">Habilitações ativas MaestriaTech</th>
                                 <th style="width:190px">Situação</th>
                             </tr>
                         </thead>
@@ -68,7 +68,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 </div>
                 <div class="box-footer of-legenda">
                     <strong>Contas ativas TecnoSpeed</strong>: contas do pagador com extrato Open Finance ativo (clique no número para ver as contas).
-                    <strong>Habilitações Xkey</strong>: quantidade de contas do módulo OpenFinance em todas as habilitações do produto SAX - OpenFinance da unidade;
+                    <strong>Habilitações MaestriaTech</strong>: quantidade de contas do módulo OpenFinance em todas as habilitações do produto SAX - OpenFinance da unidade;
                     <strong>ativas</strong>: só nas habilitações vigentes com o módulo liberado. Cada unidade com habilitação é consultada
                     na TecnoSpeed pelo CNPJ, como pagador; só as contas de pagador ativo contam.
                 </div>
@@ -370,7 +370,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#of-kpi-contas').text(r.contas_ativas);
             $('#of-kpi-contas-detalhe').text('na TecnoSpeed, de ' + r.contas_total + ' cadastradas');
             $('#of-kpi-habilitacoes').text(r.habilitacoes_ativas);
-            $('#of-kpi-habilitacoes-detalhe').text('no Xkey, de ' + r.habilitacoes_total + ' cadastradas');
+            $('#of-kpi-habilitacoes-detalhe').text('no MaestriaTech, de ' + r.habilitacoes_total + ' cadastradas');
             $('#of-kpi-divergencias').text(r.divergencias);
             $('#of-kpi-divergencias-detalhe').text(r.sem_pagador ? r.sem_pagador + ' habilitada(s) sem pagador ativo' : 'para conferir');
         }
@@ -543,7 +543,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             var $r = el('div', 'of-resumo');
             var itens = [
                 ['Pagadores ativos', a.pagadores_ativos], ['Unidades/pagadores', a.unidades], ['Contas ativas TecnoSpeed', a.contas_ativas],
-                ['Habilitações Xkey', a.habilitacoes_total], ['Habilitações ativas Xkey', a.habilitacoes_ativas], ['Divergências', a.divergencias]
+                ['Habilitações MaestriaTech', a.habilitacoes_total], ['Habilitações ativas MaestriaTech', a.habilitacoes_ativas], ['Divergências', a.divergencias]
             ];
             $.each(itens, function (i, item) {
                 $r.append(el('span').append(document.createTextNode(item[0] + ': ')).append(el('b', '', item[1])));
@@ -571,8 +571,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     var $tbody = el('tbody');
                     var $tabela = el('table', 'table of-tabela').append(el('thead').append(el('tr')
                         .append(el('th', '', 'Pagador')).append(el('th', '', 'CNPJ')).append(el('th', '', 'Unidade'))
-                        .append(el('th', 'text-center', 'Contas ativas TecnoSpeed')).append(el('th', 'text-center', 'Habilitações Xkey'))
-                        .append(el('th', 'text-center', 'Habilitações ativas Xkey')).append(el('th', '', 'Situação')))).append($tbody);
+                        .append(el('th', 'text-center', 'Contas ativas TecnoSpeed')).append(el('th', 'text-center', 'Habilitações MaestriaTech'))
+                        .append(el('th', 'text-center', 'Habilitações ativas MaestriaTech')).append(el('th', '', 'Situação')))).append($tbody);
                     $tbody.append(montarLinhas(dados.itens));
                     if (!dados.itens.length) {
                         $tbody.append(el('tr').append(el('td', 'of-vazio', 'A apuração não teve pagadores nem unidades habilitadas.').attr('colspan', 7)));
@@ -625,7 +625,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     var $tbody = el('tbody');
                     var $tabela = el('table', 'table of-tabela').append(el('thead').append(el('tr')
                         .append(el('th', '', 'Pagador / unidade')).append(el('th', '', 'CNPJ'))
-                        .append(el('th', 'text-center', 'Habilitações Xkey')).append(el('th', 'text-center', 'Habilitações ativas Xkey'))
+                        .append(el('th', 'text-center', 'Habilitações MaestriaTech')).append(el('th', 'text-center', 'Habilitações ativas MaestriaTech'))
                         .append(el('th', 'text-center', 'Contas ativas TecnoSpeed')).append(el('th', '', 'Situação')).append(el('th', '', 'Mudança')))).append($tbody);
                     $.each(dados.linhas, function (i, l) {
                         var $tr = el('tr', 'of-historico-linha').attr('data-tipo', l.tipo);

@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
- * Open Finance: conferência das habilitações de Open Finance do Xkey Chamados com os pagadores e contas ativas na TecnoSpeed
+ * Open Finance: conferência das habilitações de Open Finance do MaestriaTech com os pagadores e contas ativas na TecnoSpeed
  * (cada CNPJ com habilitação é consultado como pagador),
  * apurações (fotografias gravadas) e histórico.
  *
@@ -11,11 +11,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * - historico, detalhe e comparar: só os dados gravados nas apurações (nada da TecnoSpeed nem das habilitações atuais).
  *
  * Integração com a TecnoSpeed em libraries/Tecnospeed_open_finance.php; regras e gravação em models/Open_finance_model.php.
- * Só a Xkey (empresa 1) consulta: os pagadores são os clientes do ERP, e o admin de outra empresa passaria pelo has_permissao.
+ * Só a MaestriaTech (empresa 1) consulta: os pagadores são os clientes do ERP, e o admin de outra empresa passaria pelo has_permissao.
  */
 class Open_finance extends Admin_Controller {
 
-    const EMPRESA_XKEY = 1;
+    const EMPRESA_DONA = ID_EMPRESA_OPEN_FINANCE;
     const POR_PAGINA_HISTORICO = 30;
     const TEMPO_LIMITE_SEG = 180;
 
@@ -239,7 +239,7 @@ class Open_finance extends Admin_Controller {
 
     private function da_xkey()
     {
-        return (int) $this->session->userdata('empresa_id') === self::EMPRESA_XKEY;
+        return (int) $this->session->userdata('empresa_id') === self::EMPRESA_DONA;
     }
 
     private function exigir_acesso($permissao)

@@ -1,8 +1,8 @@
--- Hashes do Open Finance do Xkey Chamados (chamado 52445): todo accountHash que a TecnoSpeed devolveu ou que foi
+-- Hashes do Open Finance do MaestriaTech (chamado 52445): todo accountHash que a TecnoSpeed devolveu ou que foi
 -- encontrado para uma conta (cadastro, conta já existente na TecnoSpeed, correção), com o link do conector, o
 -- openfinanceId e a situação da conexão. Como no ERP (services/financeiro/open_finance_vinculo.js da API), o cadastro
 -- repetido aproveita a conexão ativa e, se não houver, o link pendente, em vez de criar outro hash; a equipe corrige
--- o hash de uma conta em Open Finance > Extrato bancário > "Corrigir hash" (só admin e equipe da Xkey).
+-- o hash de uma conta em Open Finance > Extrato bancário > "Corrigir hash" (só admin e equipe da MaestriaTech).
 -- Não altera tabelas existentes. Ajuste o nome do banco se for diferente no servidor.
 USE xkeysti1;
 

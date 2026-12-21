@@ -1,9 +1,9 @@
-# API do Open Finance do Xkey Chamados
+# API do Open Finance do MaestriaTech
 
-O Xkey Chamados é a ponte do extrato bancário (Open Finance da TecnoSpeed) para qualquer sistema, em qualquer ambiente,
-pelo endereço dele. Não tem relação com o SAX Web ERP nem com as contas vinculadas por ele (chamado 52445).
+O MaestriaTech é a ponte do extrato bancário (Open Finance da TecnoSpeed) para qualquer sistema, em qualquer ambiente,
+pelo endereço dele. Não tem relação com o MaestriaTech ERP nem com as contas vinculadas por ele (chamado 52445).
 
-- Endereço: `https://app.xkeysti.com.br/v2/api/open_finance/...` (local: `http://localhost/saxwebv2/api/open_finance/...`).
+- Endereço: `<endereço do portal MaestriaTech>/api/open_finance/...` (local: `http://localhost/maestriatech/api/open_finance/...`).
 - Código: `application/controllers/Open_finance_api.php`; token em `open_finance_tokens` (`sql/2026-12-14_open_finance_api_tokens.sql`).
 - Só lê o que a rotina automática grava (`php index.php crons open_finance`, a cada 30 minutos): busca o extrato às
   04h, 10h e 14h e, na conta que acabou de ser liberada pelo banco, logo na primeira passada. A única chamada à
@@ -18,18 +18,18 @@ pelo endereço dele. Não tem relação com o SAX Web ERP nem com as contas vinc
    (**Gerar token** quando a unidade ainda não tem; **Copiar token**; **Gerar novo** troca o token e o anterior para de
    valer na hora). Abaixo dele ficam as contas já cadastradas, com Inativar/Reativar.
 
-As contas **não são cadastradas pelo Xkey Chamados**: entram só pela API (`POST /conta`), até a quantidade em
+As contas **não são cadastradas pelo MaestriaTech**: entram só pela API (`POST /conta`), até a quantidade em
 "Usuários" do módulo OpenFinance (com 5, cabem 5 contas).
 
-As vagas são somadas entre a matriz e as filiais (mesma raiz de CNPJ). Se o cliente também tem o SAX Web ERP vigente,
+As vagas são somadas entre a matriz e as filiais (mesma raiz de CNPJ). Se o cliente também tem o MaestriaTech ERP vigente,
 as contas ativas pelo ERP também ocupam vaga.
 
-O SAX Web ERP confere a mesma licença antes de ligar uma conta (Contas movimento > Open Finance): consulta
-`POST saxweb_app/open_finance_licenca` (`cnpj` = CNPJ da empresa com o SaxWeb habilitado, `titular` = CNPJ da
-filial da conta; **sem token**: quem chama é a API do SaxWeb, nossa), que devolve `limite` (Usuários do módulo
+O MaestriaTech ERP confere a mesma licença antes de ligar uma conta (Contas movimento > Open Finance): consulta
+`POST maestriaerp_app/open_finance_licenca` (`cnpj` = CNPJ da empresa com o MaestriaTech ERP habilitado, `titular` = CNPJ da
+filial da conta; **sem token**: quem chama é a API do MaestriaTech ERP, nossa), que devolve `limite` (Usuários do módulo
 OpenFinance do grupo) e `em_uso_xkey` (contas do grupo cadastradas por esta API); soma as contas com o Open Finance
 ligado no banco dele e recusa a conta nova sem vaga. O token desta API (`X-Token`) é só dos aplicativos de terceiros
-em `api/open_finance/*`; o SaxWeb ERP nunca o pede nem o envia.
+em `api/open_finance/*`; o MaestriaTech ERP nunca o pede nem o envia.
 
 ## Autenticação
 
@@ -73,7 +73,7 @@ não precisa vir).
 | Cadastrada, o banco ainda não liberou | 200 | `aguardando_banco` | o mesmo `link_conector` (não cria outro cadastro) |
 | Liberada | 200 | `liberada` | `extrato` do período e o `saldo` da conta |
 | Revogada pelo cliente (`POST /revogar`) | 200 | `aguardando_consentimento` | reativada se houver vaga (409 sem vaga), com o `link_conector` |
-| Inativa (vaga liberada pela Xkey) | 409 | | mensagem para pedir a reativação à Xkey |
+| Inativa (vaga liberada pela MaestriaTech) | 409 | | mensagem para pedir a reativação à MaestriaTech |
 
 Cadastro repetido: a mesma conta (banco, agência e conta comparados sem o dígito e sem zeros à esquerda: "4340-0" = "4340",
 "27511-5" = "27511") nunca é cadastrada duas vezes na TecnoSpeed. Chamadas repetidas ou ao mesmo tempo devolvem a conta já
@@ -115,7 +115,7 @@ da licença do token (de todos os titulares):
   "vagas": { "limite": 3, "em_uso": 1, "livres": 2, "observacao": "..." } }
 ```
 
-`em_uso` conta só as contas do Xkey Chamados; as do SAX Web ERP são conferidas na TecnoSpeed ao cadastrar uma conta nova.
+`em_uso` conta só as contas do MaestriaTech; as do MaestriaTech ERP são conferidas na TecnoSpeed ao cadastrar uma conta nova.
 
 ## GET /api/open_finance/extrato?conta=12&inicio=2026-12-01&fim=2026-12-14
 
@@ -144,7 +144,7 @@ a conta é reativada no mesmo cadastro (não cria outra na TecnoSpeed), volta a 
 liberação e o extrato volta a chegar.
 
 No máximo uma revogação por conta a cada 10 minutos (429). Conta já revogada: 409 (a vaga já está liberada); conta
-inativada pela Xkey: 409 (só a Xkey reativa); conta que não é do `X-Cnpj`/token: 404.
+inativada pela MaestriaTech: 409 (só a MaestriaTech reativa); conta que não é do `X-Cnpj`/token: 404.
 
 ## Erros
 
@@ -163,7 +163,7 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 
 ## Testar no Postman
 
-1. Crie um ambiente com as variáveis `url` = `https://app.xkeysti.com.br/v2` (ou `http://localhost/saxwebv2`),
+1. Crie um ambiente com as variáveis `url` = `<endereço do portal MaestriaTech>` (ou `http://localhost/maestriatech`),
    `token` (copiado do card da habilitação, botão Ver Token API) e `cnpj` (CNPJ do titular da conta a testar).
 2. Em cada requisição, na aba **Headers**: `X-Cnpj` = `{{cnpj}}` e `X-Token` = `{{token}}`. Para uma conta de outra
    empresa com o token da matriz, troque só o `cnpj` e mande `titular_nome` no corpo do cadastro.
@@ -178,13 +178,13 @@ Sempre `{ "erro": true, "mensagem": "..." }`:
 8. Erros: token errado (401), sem o campo `conta` (422), conta além da quantidade habilitada (409).
 
 Atenção: o cadastro (passo 4) é real, na TecnoSpeed, e ocupa uma vaga da licença. Para testar sem cliente, use uma
-unidade de teste com o produto habilitado e uma conta da própria Xkey; ao terminar, inative a conta no card (Ver Token API) para
+unidade de teste com o produto habilitado e uma conta da própria MaestriaTech; ao terminar, inative a conta no card (Ver Token API) para
 liberar a vaga.
 
 ## Log (o que aconteceu em cada chamada)
 
 Tela do extrato do endpoint (`extrato_bancario`, menu Open Finance do cliente) > aba **Logs**, só para admin e os grupos
-da equipe da Xkey (suporte, desenvolvedor, financeiro, supervisor); o cliente vê só o extrato. Tabela
+da equipe da MaestriaTech (suporte, desenvolvedor, financeiro, supervisor); o cliente vê só o extrato. Tabela
 `open_finance_logs` (`sql/2026-12-15_open_finance_logs.sql`), gravada por `libraries/Open_finance_log.php`:
 
 - **API**: toda resposta de `api/open_finance/*`, com o que o sistema enviou (headers `X-Cnpj` e o fim do `X-Token`, o
@@ -196,7 +196,7 @@ da equipe da Xkey (suporte, desenvolvedor, financeiro, supervisor); o cliente v�
 
 Nunca grava o token nem as credenciais da TecnoSpeed. A rotina apaga os registros com mais de 120 dias.
 
-O que acontece na página do conector (o link que o titular abre, da TecnoSpeed com a Pluggy) não passa pelo Xkey
+O que acontece na página do conector (o link que o titular abre, da TecnoSpeed com a Pluggy) não passa pelo MaestriaTech
 Chamados: o log mostra o que a TecnoSpeed informar depois na conta (consulta da rotina a cada 30 minutos).
 
 ## Hashes de cada conta e correção
@@ -209,7 +209,7 @@ Todo accountHash que a TecnoSpeed devolveu ou que foi encontrado para uma conta 
   cadastro com a conexão ativa ou, sem ela, o que ainda espera o consentimento com link. Só cadastra quando não há nada.
 - **Cadastro repetido pela API** de conta ainda não liberada: confere (no máximo a cada 30 minutos) se outro cadastro tem
   a conexão ativa e troca o hash; a conta passa a liberada e o extrato vem no próximo horário automático.
-- **Correção pela equipe**: Open Finance > Extrato bancário > **Corrigir hash** (só admin e equipe da Xkey): lista os
+- **Correção pela equipe**: Open Finance > Extrato bancário > **Corrigir hash** (só admin e equipe da MaestriaTech): lista os
   hashes conhecidos, "Procurar na TecnoSpeed e corrigir" ou "Usar este hash" (conferido na TecnoSpeed: precisa ser da
   mesma conta bancária do titular e não estar em outra conta). Cada correção fica na aba Logs ("Hash corrigido").
 

@@ -2,12 +2,12 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
- * Log do Open Finance do Xkey Chamados (chamado 52445, tabela open_finance_logs: sql/2026-12-15_open_finance_logs.sql).
+ * Log do Open Finance do MaestriaTech (chamado 52445, tabela open_finance_logs: sql/2026-12-15_open_finance_logs.sql).
  *
  * Quem grava: a API do Open Finance (Open_finance_api, cada resposta), a TecnoSpeed (Tecnospeed_open_finance::requisitar)
  * e a rotina automática (Open_finance_xkey::rotina, quando a situação da conta muda ou dá erro). O contexto (origem,
  * unidade, conta, titular) é de quem começou a ação e vale para as chamadas à TecnoSpeed feitas dentro dela.
- * Consulta: Extrato_bancario::logs (tela do extrato do endpoint, aba Logs; só admin e a equipe da Xkey).
+ * Consulta: Extrato_bancario::logs (tela do extrato do endpoint, aba Logs; só admin e a equipe da MaestriaTech).
  *
  * Nunca grava token nem credenciais. Falha ao gravar o log não interrompe a operação (só vai para o log do PHP).
  */

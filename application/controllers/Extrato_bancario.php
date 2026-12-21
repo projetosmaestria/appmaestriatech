@@ -126,13 +126,13 @@ class Extrato_bancario extends Admin_Controller {
 
     /**
      * Log do endpoint do Open Finance (API do token, chamadas à TecnoSpeed e rotina; libraries/Open_finance_log.php).
-     * Só admin e a equipe da Xkey. Sem id: a lista (filtros data_de, data_ate em AAAA-MM-DD, origem, so_erros, busca,
+     * Só admin e a equipe da MaestriaTech. Sem id: a lista (filtros data_de, data_ate em AAAA-MM-DD, origem, so_erros, busca,
      * conta_id; paginação por inicio). Com id: um registro com o que foi enviado e o que voltou.
      */
     public function logs($id = null)
     {
         if (!$this->pode() || !$this->ve_todas()) {
-            $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance é só para a equipe da Xkey.'), 403);
+            $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance é só para a equipe da MaestriaTech.'), 403);
             return;
         }
         $this->load->library('open_finance_log');
@@ -330,7 +330,7 @@ class Extrato_bancario extends Admin_Controller {
     private function conta_da_equipe($id)
     {
         if (!$this->pode() || !$this->ve_todas()) {
-            $this->responder_json(array('erro' => true, 'msg' => 'A correção do hash é só para a equipe da Xkey.'), 403);
+            $this->responder_json(array('erro' => true, 'msg' => 'A correção do hash é só para a equipe da MaestriaTech.'), 403);
             return null;
         }
         $conta = $this->of_contas->por_id($id);

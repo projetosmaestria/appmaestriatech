@@ -416,7 +416,7 @@ class Habilitacoes extends Admin_Controller {
         $this->responder_json(array('erro' => false, 'uso' => $this->open_finance_xkey->uso($grupo)));
     }
 
-    // Não há cadastro de conta pelo Xkey Chamados: as contas entram só pela API do Open Finance (Open_finance_api),
+    // Não há cadastro de conta pelo MaestriaTech: as contas entram só pela API do Open Finance (Open_finance_api),
     // com o token da unidade e até a quantidade do módulo OpenFinance da habilitação.
 
     // Inativa (libera a vaga e para a busca do extrato) ou reativa (só com vaga) uma conta do cliente

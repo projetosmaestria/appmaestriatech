@@ -24,8 +24,8 @@ class Open_finance_xkey {
     const DIAS_PRIMEIRA = 90;
     const DIAS_FOLGA = 3;
     const HORAS_PROTOCOLO = 6;
-    const TRAVA_LIMITE = 'xkeysti_open_finance_contas';
-    const TRAVA_ROTINA = 'xkeysti_open_finance_rotina';
+    const TRAVA_LIMITE = 'maestriatech_open_finance_contas';
+    const TRAVA_ROTINA = 'maestriatech_open_finance_rotina';
     // situacao_banco da conta revogada pelo cliente na API (inativa, vaga liberada; ver revogar/reativar_revogada)
     const REVOGADA_CLIENTE = 'REVOGADA_CLIENTE';
 
@@ -151,11 +151,11 @@ class Open_finance_xkey {
                 throw new RuntimeException('Este cliente não tem licença vigente do Open Finance (produto SAX - OpenFinance, módulo OpenFinance).', 403);
             }
             if ($uso['falha'] !== '') {
-                throw new RuntimeException('Não foi possível contar as contas do SAX Web ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
+                throw new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
             }
             if ($uso['usadas'] + 1 > $uso['limite']) {
                 throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso ('
-                    . $uso['aqui'] . ' no Xkey Chamados' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no SAX Web ERP' : '') . '). Aumente a quantidade do módulo OpenFinance na habilitação ou inative uma conta.', 409);
+                    . $uso['aqui'] . ' no MaestriaTech' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no MaestriaTech ERP' : '') . '). Aumente a quantidade do módulo OpenFinance na habilitação ou inative uma conta.', 409);
             }
 
             // Pagador (titular). Já cadastrado: só garante o extrato ativo.
@@ -365,7 +365,7 @@ class Open_finance_xkey {
         if ($hash !== '') {
             $outra = $this->CI->of_contas->por_hash($hash);
             if ($outra && (int) $outra->id !== (int) $conta->id) {
-                throw new RuntimeException('Este hash já é da conta ' . $outra->id . ' (' . $outra->banco . ' ' . $outra->agencia . ' ' . $outra->conta . ') no Xkey Chamados.', 409);
+                throw new RuntimeException('Este hash já é da conta ' . $outra->id . ' (' . $outra->banco . ' ' . $outra->agencia . ' ' . $outra->conta . ') no MaestriaTech.', 409);
             }
             $acc = $this->consultar_hash($conta->cnpj_pagador, $hash);
             if (!$acc) {
@@ -387,7 +387,7 @@ class Open_finance_xkey {
             }
             $outra = $this->CI->of_contas->por_hash($achado['conta']['accountHash']);
             if ($outra && (int) $outra->id !== (int) $conta->id) {
-                throw new RuntimeException('O cadastro aproveitável na TecnoSpeed já é da conta ' . $outra->id . ' no Xkey Chamados: confira as duas contas.', 409);
+                throw new RuntimeException('O cadastro aproveitável na TecnoSpeed já é da conta ' . $outra->id . ' no MaestriaTech: confira as duas contas.', 409);
             }
         }
         return $this->aplicar_hash($conta, $achado, $user_id, $hash !== '' ? 'informado pela equipe' : 'encontrado na TecnoSpeed');
@@ -510,7 +510,7 @@ class Open_finance_xkey {
      *
      * $liberar_vaga (revogação pelo cliente na API): a conta fica inativa e REVOGADA_CLIENTE, deixa de ocupar vaga e o
      * cliente pode cadastrar outra. O POST api/open_finance/conta da mesma conta a reativa sozinho, se houver vaga
-     * (reativar_revogada); a conta inativada pela Xkey continua só com a Xkey.
+     * (reativar_revogada); a conta inativada pela MaestriaTech continua só com a MaestriaTech.
      */
     public function revogar($conta, $user_id, $liberar_vaga = false)
     {
@@ -567,11 +567,11 @@ class Open_finance_xkey {
         try {
             $uso = $this->uso($conta->grupo);
             if ($uso['falha'] !== '') {
-                throw new RuntimeException('Não foi possível contar as contas do SAX Web ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
+                throw new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
             }
             if ($uso['usadas'] + 1 > $uso['limite']) {
                 throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas']
-                    . ' já está(ão) em uso. Revogue uma conta para liberar a vaga ou peça à Xkey para aumentar a quantidade.', 409);
+                    . ' já está(ão) em uso. Revogue uma conta para liberar a vaga ou peça à MaestriaTech para aumentar a quantidade.', 409);
             }
             $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P',
                 'sinc_mensagem' => 'Reativada pelo cliente: aguardando o titular autorizar pelo link.', 'pausa_ate' => null,

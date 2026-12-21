@@ -56,7 +56,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <button type="button" class="btn btn-primary" id="eb-consultar"><i class="fa fa-search"></i> Consultar</button>
                     <a href="#" class="btn btn-default" id="eb-csv"><i class="fa fa-file-excel-o"></i> Exportar</a>
                     <?php if ($pode_logs) { ?>
-                        <button type="button" class="btn btn-warning" id="eb-hash" disabled title="Corrigir o hash da conta selecionada na TecnoSpeed (só a equipe da Xkey)"><i class="fa fa-wrench"></i> Corrigir hash</button>
+                        <button type="button" class="btn btn-warning" id="eb-hash" disabled title="Corrigir o hash da conta selecionada na TecnoSpeed (só a equipe da MaestriaTech)"><i class="fa fa-wrench"></i> Corrigir hash</button>
                     <?php } ?>
                 </div>
                 <div class="box-body">
@@ -104,7 +104,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                             <option value="API">API (sistema do cliente pelo token)</option>
                             <option value="TECNOSPEED">TecnoSpeed (chamadas ao provedor)</option>
                             <option value="ROTINA">Rotina automática</option>
-                            <option value="TELA">Xkey Chamados (tela)</option>
+                            <option value="TELA">MaestriaTech (tela)</option>
                         </select>
                         <input type="search" id="eb-log-busca" class="form-control eb-conta" placeholder="CNPJ/CPF, conta, cliente ou mensagem">
                         <label class="eb-rotulo" style="font-weight:normal"><input type="checkbox" id="eb-log-erros"> Só erros</label>
@@ -351,7 +351,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             });
             if (!$conta.children().length) {
                 $conta.append(el('option', '', 'Nenhuma conta nesta unidade').attr('value', '')).prop('disabled', true);
-                semDados('Nenhuma conta desta unidade no Open Finance. A conta é configurada pela Xkey, dentro da quantidade contratada.');
+                semDados('Nenhuma conta desta unidade no Open Finance. A conta é configurada pela MaestriaTech, dentro da quantidade contratada.');
                 return;
             }
             $conta.prop('disabled', false);
@@ -424,7 +424,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script type="text/javascript">
-    // Aba Logs (só admin e equipe da Xkey): API do token, chamadas à TecnoSpeed e rotina. Texto só por .text().
+    // Aba Logs (só admin e equipe da MaestriaTech): API do token, chamadas à TecnoSpeed e rotina. Texto só por .text().
     // Espera o load: o jQuery é carregado no fim da página.
     window.addEventListener('load', function () {
         var urlLogs = '<?php echo site_url('extrato_bancario/logs') ?>';
@@ -434,7 +434,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             API: {texto: 'API', classe: 'label-primary'},
             TECNOSPEED: {texto: 'TecnoSpeed', classe: 'label-info'},
             ROTINA: {texto: 'Rotina', classe: 'label-default'},
-            TELA: {texto: 'Xkey Chamados', classe: 'bg-purple'}
+            TELA: {texto: 'MaestriaTech', classe: 'bg-purple'}
         };
         var $linhas = $('#eb-log-linhas');
 

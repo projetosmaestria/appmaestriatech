@@ -2,8 +2,8 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
- * API do Open Finance do Xkey Chamados (chamado 52445): a ponte do extrato bancário para qualquer sistema, em qualquer
- * ambiente, pelo endereço do Xkey Chamados. Não tem relação com o SAX Web ERP nem com as contas vinculadas por ele.
+ * API do Open Finance do MaestriaTech (chamado 52445): a ponte do extrato bancário para qualquer sistema, em qualquer
+ * ambiente, pelo endereço do MaestriaTech. Não tem relação com o MaestriaTech ERP nem com as contas vinculadas por ele.
  *
  * Autenticação: X-Token (token da unidade, gerado na habilitação do produto "SAX - OpenFinance" e mostrado em
  * Habilitações > card do produto > Token da API) e X-Cnpj (CNPJ ou CPF do TITULAR da conta, com ou sem máscara). O token
@@ -21,7 +21,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *   POST api/open_finance/revogar  { conta: <id> } ou { banco, agencia, conta }   revoga a autorização da conta na
  *        TecnoSpeed, inativa a conta e libera a vaga na hora (o cliente pode cadastrar outra). Cadastrar a mesma conta de
  *        novo (POST conta) a reativa no mesmo cadastro, se houver vaga, e devolve o link para o titular autorizar. No
- *        máximo uma revogação por conta a cada MINUTOS_ENTRE_REVOGACOES. A conta inativada pela Xkey só a Xkey reativa.
+ *        máximo uma revogação por conta a cada MINUTOS_ENTRE_REVOGACOES. A conta inativada pela MaestriaTech só a MaestriaTech reativa.
  *
  * Só lê o que a rotina automática (crons open_finance, Open_finance_xkey::rotina) gravou: a única chamada à TecnoSpeed
  * daqui é o cadastro da conta nova (o mesmo do card da habilitação). Documentação: docs/open_finance_api.md.
@@ -124,7 +124,7 @@ class Open_finance_api extends CI_Controller {
         // cadastro da mesma conta já tem a conexão ativa e corrige o hash (passa a liberada)
         $conta = $this->open_finance_xkey->conferir_existente($conta);
         if ($conta->situacao !== 'A') {
-            $this->erro(409, 'Esta conta está inativa no Xkey Chamados: peça à Xkey para reativá-la.', array('conta' => $this->conta_json($conta)));
+            $this->erro(409, 'Esta conta está inativa no MaestriaTech: peça à MaestriaTech para reativá-la.', array('conta' => $this->conta_json($conta)));
             return;
         }
         if ($conta->situacao_banco !== 'LIBERADO') {
@@ -165,7 +165,7 @@ class Open_finance_api extends CI_Controller {
                 'limite' => (int) $licenca['limite'],
                 'em_uso' => $usadas,
                 'livres' => max(0, (int) $licenca['limite'] - $usadas),
-                'observacao' => 'Vagas da habilitação da unidade do token, somadas entre matriz e filiais e com as contas de todos os titulares cadastradas com ela' . ($licenca['saxweb'] ? '; as contas do SAX Web ERP também ocupam vaga e são contadas no cadastro.' : '.'),
+                'observacao' => 'Vagas da habilitação da unidade do token, somadas entre matriz e filiais e com as contas de todos os titulares cadastradas com ela' . ($licenca['saxweb'] ? '; as contas do MaestriaTech ERP também ocupam vaga e são contadas no cadastro.' : '.'),
             ),
         ));
     }
@@ -224,7 +224,7 @@ class Open_finance_api extends CI_Controller {
             return;
         }
         if ($conta->situacao !== 'A') {
-            $this->erro(409, 'Esta conta está inativa no Xkey Chamados: peça à Xkey para reativá-la.', array('conta' => $this->conta_json($conta)));
+            $this->erro(409, 'Esta conta está inativa no MaestriaTech: peça à MaestriaTech para reativá-la.', array('conta' => $this->conta_json($conta)));
             return;
         }
         // Proteção contra repetição (cada revogação é uma chamada à TecnoSpeed)
@@ -430,7 +430,7 @@ class Open_finance_api extends CI_Controller {
         return preg_replace('/\D/', '', (string) $valor);
     }
 
-    /** Limite de chamadas por IP, em arquivo temporário (como o saxweb_app). Sem o arquivo, a chamada segue. */
+    /** Limite de chamadas por IP, em arquivo temporário ((como o maestriaerp_app). Sem o arquivo, a chamada segue. */
     private function dentro_do_limite()
     {
         $arquivo = sys_get_temp_dir() . '/open_finance_api_' . md5($this->input->ip_address()) . '.json';
@@ -469,7 +469,7 @@ class Open_finance_api extends CI_Controller {
     }
 
     /**
-     * Log de cada resposta (Extrato bancário > aba Logs do Xkey Chamados): o que o sistema enviou (sem o token: só os 4 últimos
+     * Log de cada resposta (Extrato bancário > aba Logs do MaestriaTech): o que o sistema enviou (sem o token: só os 4 últimos
      * caracteres) e o que voltou (o extrato entra só pela quantidade de lançamentos).
      */
     private function registrar_log($dados, $status)
