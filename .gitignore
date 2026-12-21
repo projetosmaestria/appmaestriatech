@@ -64,4 +64,5 @@ upload/mensagens/*
 !upload/mensagens/index.html
 /application/config/production/tecnospeed.php
 /application/config/local/tecnospeed.php
-/application/config/production/implantacao.php/application/logs/log-*.php
+/application/config/production/implantacao.php
+/application/logs/log-*.php
