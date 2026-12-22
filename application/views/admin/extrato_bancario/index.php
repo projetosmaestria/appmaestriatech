@@ -64,6 +64,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <?php } ?>
                 </div>
                 <div class="box-body">
+                    <div id="eb-aviso-revogadas"></div>
                     <div class="eb-info" id="eb-info"></div>
                     <div class="row">
                         <div class="col-md-3 col-sm-6"><div class="eb-kpi"><span>Saldo no banco</span><strong id="eb-saldo">–</strong><small id="eb-saldo-em"></small></div></div>
@@ -99,7 +100,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             <div id="eb-aba-revogado" style="display:none">
                 <div class="box">
                     <div class="box-header with-border eb-toolbar">
-                        <input type="search" id="eb-rev-busca" class="form-control eb-conta" placeholder="Unidade, conta, CNPJ/CPF ou mensagem">
+                        <div class="eb-combo">
+                            <input type="text" id="eb-rev-unidade" class="form-control" placeholder="Todas as unidades (digite para buscar)" autocomplete="off" title="Unidade com conta revogada">
+                            <i class="fa fa-caret-down eb-combo-seta"></i>
+                            <ul class="eb-combo-lista" id="eb-rev-unidade-lista" style="display:none"></ul>
+                        </div>
+                        <input type="search" id="eb-rev-busca" class="form-control eb-conta" placeholder="Conta, CNPJ/CPF ou mensagem">
                         <button type="button" class="btn btn-default" id="eb-rev-atualizar"><i class="fa fa-refresh"></i> Atualizar</button>
                         <span class="eb-sub" id="eb-rev-total" style="margin-left:auto"></span>
                     </div>
@@ -277,6 +283,69 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 </style>
 
 <script type="text/javascript">
+    // Select com busca por digitação: um input e uma <ul> dentro de .eb-combo.
+    // o = {input, lista: seletores; itens(): [{id, nome}]; escolhido(): item ou null; aoEscolher(item ou null); vazio: texto}
+    // Digitar por cima da escolha chama aoEscolher(null). O texto do input é cuidado aqui. Devolve {texto(): mostra o escolhido}.
+    function ebCombo(o) {
+        var $input = $(o.input);
+        var $lista = $(o.lista);
+        function semAcento(t) {
+            return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        }
+        function texto() {
+            var e = o.escolhido();
+            $input.val(e ? e.nome : '');
+        }
+        function listar(todos) {
+            var termo = todos ? '' : semAcento($input.val());
+            var e = o.escolhido();
+            $lista.empty();
+            $.each(o.itens(), function (i, u) {
+                if (!termo || semAcento(u.nome).indexOf(termo) !== -1) {
+                    $('<li>').text(u.nome).attr('data-id', u.id).toggleClass('is-ativo', !!e && e.id === u.id).appendTo($lista);
+                }
+            });
+            if (!$lista.children().length) { $('<li class="is-vazio">').text(o.vazio).appendTo($lista); }
+            $lista.show();
+        }
+        $input
+            .on('focus click', function () { $(this).select(); listar(!!o.escolhido()); })
+            .on('input', function () {
+                if (o.escolhido()) { o.aoEscolher(null); }
+                listar();
+            })
+            .on('keydown', function (e) {
+                var $itens = $lista.find('li[data-id]');
+                var $ativo = $itens.filter('.is-ativo');
+                var i = $itens.index($ativo);
+                if (e.which === 40 || e.which === 38) {
+                    e.preventDefault();
+                    i = e.which === 40 ? Math.min(i + 1, $itens.length - 1) : Math.max(i - 1, 0);
+                    $itens.removeClass('is-ativo').eq(i).addClass('is-ativo');
+                    var li = $itens.get(i);
+                    if (li) { li.scrollIntoView({block: 'nearest'}); }
+                } else if (e.which === 13) {
+                    e.preventDefault();
+                    var $pega = $ativo.length ? $ativo : $itens.first();
+                    if ($pega.length) { $pega.trigger('mousedown'); }
+                } else if (e.which === 27) {
+                    $lista.hide();
+                }
+            })
+            .on('blur', function () {
+                // Texto que não é de um item: volta para o escolhido (ou vazio)
+                setTimeout(function () { $lista.hide(); texto(); }, 150);
+            });
+        $lista.on('mousedown', 'li[data-id]', function (e) {
+            e.preventDefault();
+            var id = Number($(this).attr('data-id'));
+            o.aoEscolher($.grep(o.itens(), function (u) { return u.id === id; })[0] || null);
+            texto();
+            $lista.hide();
+        });
+        return {texto: texto};
+    }
+
     window.addEventListener('load', function () {
         var urlBase = '<?php echo site_url('extrato_bancario') ?>/';
         var contas = <?php echo json_encode($contas) ?>;
@@ -369,13 +438,22 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio', texto).attr('colspan', 5)));
             alerta();
         }
-        function semAcento(t) {
-            return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        // Unidade com conta revogada: avisa e leva à aba Revogado já filtrada (só a equipe recebe as quantidades)
+        var revogadasPorUnidade = <?php echo json_encode((object) $revogadas_por_unidade) ?>;
+        function avisarRevogadas(u) {
+            var $onde = $('#eb-aviso-revogadas').empty();
+            var n = u ? revogadasPorUnidade[u.id] || 0 : 0;
+            if (!n) { return; }
+            $onde.append(el('div', 'alert alert-warning')
+                .append(el('i', 'fa fa-ban')).append(document.createTextNode(n === 1 ? ' Esta unidade tem 1 conta revogada. ' : ' Esta unidade tem ' + n + ' contas revogadas. '))
+                .append(el('a', 'alert-link', 'Ver na aba Revogado').attr('href', '#').on('click', function (e) {
+                    e.preventDefault();
+                    $(document).trigger('eb:revogadas', [u.id]);
+                })));
         }
-        function escolherUnidade(u, manterTexto) {
+        function escolherUnidade(u) {
             unidadeEscolhida = u;
-            if (!manterTexto) { $('#eb-unidade-busca').val(u ? u.nome : ''); }
-            $('#eb-unidade-lista').hide();
+            avisarRevogadas(u);
             var $conta = $('#eb-conta').empty();
             if (!u) {
                 $conta.append(el('option', '', 'Selecione uma unidade').attr('value', '')).prop('disabled', true);
@@ -387,59 +465,16 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             });
             if (!$conta.children().length) {
                 $conta.append(el('option', '', 'Nenhuma conta nesta unidade').attr('value', '')).prop('disabled', true);
-                semDados('Nenhuma conta desta unidade no Open Finance. A conta é configurada pela MaestriaTech, dentro da quantidade contratada.<?php echo $pode_logs ? ' Se foi revogada, está na aba Revogado.' : ' Se a autorização foi revogada, ela volta quando o titular autorizar de novo no banco.' ?>');
+                semDados('Nenhuma conta ativa desta unidade no Open Finance. A conta é configurada pela MaestriaTech, dentro da quantidade contratada.<?php echo $pode_logs ? '' : ' Se a autorização foi revogada, ela volta quando o titular autorizar de novo no banco.' ?>');
                 return;
             }
             $conta.prop('disabled', false);
             consultar();
         }
-        function listarUnidades() {
-            var termo = semAcento($('#eb-unidade-busca').val());
-            var $lista = $('#eb-unidade-lista').empty();
-            $.each(unidades, function (i, u) {
-                if (!termo || semAcento(u.nome).indexOf(termo) !== -1) {
-                    $lista.append(el('li', unidadeEscolhida && unidadeEscolhida.id === u.id ? 'is-ativo' : '', u.nome).attr('data-id', u.id));
-                }
-            });
-            if (!$lista.children().length) { $lista.append(el('li', 'is-vazio', 'Nenhuma unidade com esse nome')); }
-            $lista.show();
-        }
         if (comFiltro) {
-            $('#eb-unidade-busca')
-                .on('focus click', function () { $(this).select(); listarUnidades(); })
-                .on('input', function () {
-                    if (unidadeEscolhida) { escolherUnidade(null, true); }
-                    listarUnidades();
-                })
-                .on('keydown', function (e) {
-                    var $itens = $('#eb-unidade-lista li[data-id]');
-                    var $ativo = $itens.filter('.is-ativo');
-                    var i = $itens.index($ativo);
-                    if (e.which === 40 || e.which === 38) {
-                        e.preventDefault();
-                        i = e.which === 40 ? Math.min(i + 1, $itens.length - 1) : Math.max(i - 1, 0);
-                        $itens.removeClass('is-ativo').eq(i).addClass('is-ativo');
-                        var li = $itens.get(i);
-                        if (li) { li.scrollIntoView({block: 'nearest'}); }
-                    } else if (e.which === 13) {
-                        e.preventDefault();
-                        var $pega = $ativo.length ? $ativo : $itens.first();
-                        if ($pega.length) { $pega.trigger('mousedown'); }
-                    } else if (e.which === 27) {
-                        $('#eb-unidade-lista').hide();
-                    }
-                })
-                .on('blur', function () {
-                    setTimeout(function () {
-                        $('#eb-unidade-lista').hide();
-                        // Texto que não é de uma unidade: volta para a escolhida (ou vazio)
-                        $('#eb-unidade-busca').val(unidadeEscolhida ? unidadeEscolhida.nome : '');
-                    }, 150);
-                });
-            $('#eb-unidade-lista').on('mousedown', 'li[data-id]', function (e) {
-                e.preventDefault();
-                var id = Number($(this).attr('data-id'));
-                escolherUnidade($.grep(unidades, function (u) { return u.id === id; })[0] || null);
+            ebCombo({
+                input: '#eb-unidade-busca', lista: '#eb-unidade-lista', vazio: 'Nenhuma unidade com esse nome',
+                itens: function () { return unidades; }, escolhido: function () { return unidadeEscolhida; }, aoEscolher: escolherUnidade
             });
         }
         $('#eb-consultar').on('click', consultar);
@@ -453,6 +488,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         } else if (!contas.length) {
             escolherUnidade(unidades[0]);
         } else {
+            avisarRevogadas(unidades[0]);
             consultar();
         }
     });
@@ -502,17 +538,43 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
         /* ---- Aba Revogado ---- */
         var revogadas = null;
+        var revUnidade = null; // id da unidade filtrada
+        // Só as unidades que têm conta revogada
+        function unidadesRevogadas() {
+            var vistas = {};
+            return $.map(revogadas || [], function (c) {
+                if (vistas[c.unidade_id]) { return null; }
+                vistas[c.unidade_id] = true;
+                return {id: c.unidade_id, nome: c.unidade};
+            }).sort(function (a, b) { return a.nome.localeCompare(b.nome, 'pt-BR'); });
+        }
+        function revEscolhida() {
+            return $.grep(unidadesRevogadas(), function (u) { return u.id === revUnidade; })[0] || null;
+        }
+        var comboRevogadas = ebCombo({
+            input: '#eb-rev-unidade', lista: '#eb-rev-unidade-lista', vazio: 'Nenhuma unidade com conta revogada encontrada',
+            itens: unidadesRevogadas, escolhido: revEscolhida,
+            aoEscolher: function (u) { revUnidade = u ? u.id : null; mostrarRevogadas(); }
+        });
+        $(document).on('eb:revogadas', function (e, unidadeId) {
+            revUnidade = unidadeId;
+            $('#eb-rev-busca').val('');
+            if (revogadas !== null) { comboRevogadas.texto(); mostrarRevogadas(); }
+            $('.eb-abas a[data-aba=revogado]').trigger('click');
+        });
         function mostrarRevogadas() {
             var termo = $.trim($('#eb-rev-busca').val()).toLowerCase();
             var digitos = termo.replace(/\D/g, '');
+            var filtrada = revEscolhida();
             var lista = $.grep(revogadas || [], function (c) {
-                var texto = [c.unidade, c.nome, c.detalhe, c.titular, c.mensagem, c.revogada_por].join(' ').toLowerCase();
+                if (filtrada && c.unidade_id !== filtrada.id) { return false; }
+                var texto = [c.nome, c.detalhe, c.titular, c.mensagem, c.revogada_por].join(' ').toLowerCase();
                 return !termo || texto.indexOf(termo) !== -1 || (digitos.length >= 3 && c.titular.replace(/\D/g, '').indexOf(digitos) !== -1);
             });
             var $t = $('#eb-rev-linhas').empty();
             $('#eb-rev-total').text(lista.length + (lista.length === 1 ? ' conta revogada' : ' contas revogadas'));
             if (!lista.length) {
-                $t.append(el('tr').append(el('td', 'eb-vazio', termo ? 'Nenhuma conta revogada com esse texto.' : 'Nenhuma conta revogada.').attr('colspan', 8)));
+                $t.append(el('tr').append(el('td', 'eb-vazio', termo || filtrada ? 'Nenhuma conta revogada com esse filtro.' : 'Nenhuma conta revogada.').attr('colspan', 8)));
                 return;
             }
             $.each(lista, function (i, c) {
@@ -534,7 +596,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#eb-rev-alerta, #eb-rev-total').empty();
             $('#eb-rev-linhas').empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 8).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...')));
             $.ajax({url: '<?php echo site_url('extrato_bancario/revogadas') ?>', dataType: 'json'})
-                .done(function (r) { revogadas = r.contas; mostrarRevogadas(); })
+                .done(function (r) { revogadas = r.contas; comboRevogadas.texto(); mostrarRevogadas(); })
                 .fail(function (xhr) {
                     $('#eb-rev-linhas').empty();
                     $('#eb-rev-alerta').append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível carregar as contas revogadas')));

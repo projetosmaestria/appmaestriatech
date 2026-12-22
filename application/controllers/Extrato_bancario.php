@@ -63,6 +63,15 @@ class Extrato_bancario extends Admin_Controller {
         }
         asort($unidades);
         $this->data['unidades'] = $unidades;
+        // Quantas contas revogadas cada unidade tem (aviso na aba Extrato, que leva à aba Revogado). Só a equipe.
+        $revogadas = array();
+        if ($this->data['pode_logs']) {
+            foreach ($this->of_contas->revogadas() as $c) {
+                $id = (int) $c->unidade_id;
+                $revogadas[$id] = isset($revogadas[$id]) ? $revogadas[$id] + 1 : 1;
+            }
+        }
+        $this->data['revogadas_por_unidade'] = $revogadas;
         $this->auditar('index', 'Abriu o Open Finance (extrato bancário): ' . count($contas) . ' conta(s) disponível(is).');
         $this->template->admin_render('admin/extrato_bancario/index', $this->data);
     }
@@ -228,7 +237,8 @@ class Extrato_bancario extends Admin_Controller {
         $origem = isset($por[$c->revogada_origem]) ? $por[$c->revogada_origem] : '';
         return array(
             'id' => (int) $c->id,
-            'unidade' => trim((string) ($c->unidade ?: $c->razao_social)),
+            'unidade_id' => (int) $c->unidade_id,
+            'unidade' => trim((string) ($c->unidade ?: $c->razao_social)) ?: 'Unidade ' . (int) $c->unidade_id,
             'nome' => trim((string) $c->apelido) !== '' ? (string) $c->apelido : 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
             'detalhe' => 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
             'titular' => $this->formatar_documento($c->cnpj_pagador),
