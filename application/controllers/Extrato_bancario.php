@@ -198,6 +198,48 @@ class Extrato_bancario extends Admin_Controller {
             'proximo' => $inicio + count($linhas) < $total ? $inicio + count($linhas) : null));
     }
 
+    /** Contas revogadas de todas as unidades, com o que a TecnoSpeed respondeu (aba Revogado). Só admin e equipe. */
+    public function revogadas()
+    {
+        if (!$this->pode() || !$this->ve_todas()) {
+            $this->responder_json(array('erro' => true, 'msg' => 'As contas revogadas são só para a equipe da MaestriaTech.'), 403);
+            return;
+        }
+        $contas = array();
+        foreach ($this->of_contas->revogadas() as $c) {
+            $contas[] = $this->revogada_json($c);
+        }
+        $this->auditar('revogadas', 'Consultou as contas revogadas do Open Finance (' . count($contas) . ').');
+        $this->responder_json(array('erro' => false, 'contas' => $contas));
+    }
+
+    private function revogada_json($c)
+    {
+        $detalhe = json_decode((string) $c->revogada_detalhe, true);
+        $mensagem = isset($detalhe['resposta']['message']) && is_string($detalhe['resposta']['message']) ? $detalhe['resposta']['message'] : '';
+        if ($mensagem === '' && $c->revogada_origem === 'ROTINA') {
+            // "falha na conexão (TecnoSpeed: REVOGADO: <motivo>)"
+            $mensagem = preg_replace('/^.*?TecnoSpeed: (?:[A-Z_]+: )?(.*?)\)?$/us', '$1', (string) $c->revogada_mensagem);
+        }
+        if ($mensagem === '') {
+            $mensagem = (string) ($c->revogada_mensagem ?: preg_replace('/^Falha na conexão:\s*/u', '', (string) $c->sinc_mensagem));
+        }
+        $por = array('API' => 'Cliente (API)', 'ROTINA' => 'TecnoSpeed (automática)', 'TELA' => 'Equipe da MaestriaTech');
+        $origem = isset($por[$c->revogada_origem]) ? $por[$c->revogada_origem] : '';
+        return array(
+            'id' => (int) $c->id,
+            'unidade' => trim((string) ($c->unidade ?: $c->razao_social)),
+            'nome' => trim((string) $c->apelido) !== '' ? (string) $c->apelido : 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
+            'detalhe' => 'Banco ' . $c->banco . ' · Ag. ' . $c->agencia . ' · Conta ' . $c->conta,
+            'titular' => $this->formatar_documento($c->cnpj_pagador),
+            'revogada_em' => $this->data_hora($c->revogada_em ?: $c->alterada_em),
+            'revogada_por' => $origem . ($c->revogada_origem === 'TELA' && $c->revogada_por ? ': ' . $c->revogada_por : ''),
+            'mensagem' => $mensagem,
+            'situacao' => $this->rotulo($c->situacao_banco),
+            'ativa' => $c->situacao === 'A',
+        );
+    }
+
     /** Hashes conhecidos da conta (GET conta). Só admin e equipe. */
     public function hashes()
     {

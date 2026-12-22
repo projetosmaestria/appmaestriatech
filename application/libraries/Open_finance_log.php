@@ -110,7 +110,7 @@ class Open_finance_log {
         return $l ? (string) $l->mensagem : null;
     }
 
-    /** Apaga os logs com mais de DIAS_GUARDADOS dias. Devolve quantos. */
+    /** Apaga os logs com mais de DIAS_GUARDADOS dias, menos as revogações (aba Revogado). Devolve quantos. */
     public function limpar_antigos()
     {
         if (!$this->tabela()) {
@@ -119,7 +119,7 @@ class Open_finance_log {
         $total = 0;
         $limite = date('Y-m-d H:i:s', strtotime('-' . self::DIAS_GUARDADOS . ' days'));
         $this->sem_erro_na_tela(function ($db) use ($limite, &$total) {
-            $db->where('criado_em <', $limite)->delete(Open_finance_log::TABELA);
+            $db->where('criado_em <', $limite)->where('acao <>', 'Conexão revogada')->delete(Open_finance_log::TABELA);
             $total = (int) $db->affected_rows();
         });
         return $total;

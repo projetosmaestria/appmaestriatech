@@ -364,7 +364,7 @@ class Open_finance_contas_model extends CI_Model {
 
     /**
      * Contas ativas que o usuário pode consultar: as das unidades a que ele está vinculado, só com a habilitação vigente
-     * (todas = admin).
+     * (todas = admin). A conta revogada fica fora até o titular autorizar de novo (ver revogadas()).
      */
     public function contas_do_usuario($user_id, $todas = false)
     {
@@ -384,8 +384,52 @@ class Open_finance_contas_model extends CI_Model {
                 c.sinc_mensagem, c.ultima_sinc, c.sincronizado_ate, c.saldo, c.saldo_em, c.consentimento_ate, u.unidade, u.razao_social
             FROM " . self::TABELA . " c
             LEFT JOIN unidades u ON u.id = c.unidade_id
-            WHERE c.situacao = 'A'" . $filtro . "
+            WHERE c.situacao = 'A' AND NOT " . $this->condicao_revogada() . $filtro . "
             ORDER BY u.unidade, c.apelido, c.id")->result();
+    }
+
+    const TABELA_LOGS = 'open_finance_logs';
+
+    private function logs_existe()
+    {
+        static $existe = null;
+        if ($existe === null) {
+            $existe = $this->db->table_exists(self::TABELA_LOGS);
+        }
+        return $existe;
+    }
+
+    /**
+     * Condição SQL (alias c) da conta revogada e ainda não autorizada de novo: revogada pelo cliente, pela equipe ou pela
+     * própria TecnoSpeed ("Conector revogado após 7 dias sem resolução"). Ao voltar a LIBERADO deixa de ser revogada.
+     */
+    private function condicao_revogada()
+    {
+        return "(IFNULL(c.situacao_banco, '') <> 'LIBERADO' AND (IFNULL(c.situacao_banco, '') IN ('REVOGADA_CLIENTE', 'REVOGADO')
+                OR IFNULL(c.sinc_mensagem, '') LIKE '%revogad%'"
+            . ($this->logs_existe() ? " OR EXISTS (SELECT 1 FROM " . self::TABELA_LOGS . " lr WHERE lr.conta_id = c.id AND lr.acao = 'Conexão revogada')" : '') . "))";
+    }
+
+    /**
+     * Contas revogadas de todas as unidades (aba Revogado, só a equipe), com o registro da última revogação no log:
+     * revogada_em, revogada_origem (TELA, API ou ROTINA = a própria TecnoSpeed), revogada_por, revogada_mensagem e
+     * revogada_detalhe (resposta da TecnoSpeed em JSON).
+     */
+    public function revogadas()
+    {
+        $com_log = $this->logs_existe();
+        return $this->db->query("SELECT c.id, c.unidade_id, c.apelido, c.banco, c.agencia, c.conta, c.cnpj_pagador, c.situacao, c.situacao_banco,
+                c.sinc_mensagem, c.alterada_em, u.unidade, u.razao_social, "
+            . ($com_log ? "l.criado_em AS revogada_em, l.origem AS revogada_origem, us.first_name AS revogada_por, l.mensagem AS revogada_mensagem, l.detalhe AS revogada_detalhe"
+                : "NULL AS revogada_em, NULL AS revogada_origem, NULL AS revogada_por, NULL AS revogada_mensagem, NULL AS revogada_detalhe") . "
+            FROM " . self::TABELA . " c
+            LEFT JOIN unidades u ON u.id = c.unidade_id"
+            . ($com_log ? "
+            LEFT JOIN " . self::TABELA_LOGS . " l ON l.id = (SELECT MAX(lu.id) FROM " . self::TABELA_LOGS . " lu WHERE lu.conta_id = c.id
+                AND (lu.acao = 'Conexão revogada' OR (lu.origem = 'ROTINA' AND lu.mensagem LIKE '%onector revogado%')))
+            LEFT JOIN users us ON us.id = l.user_id" : '') . "
+            WHERE " . $this->condicao_revogada() . "
+            ORDER BY " . ($com_log ? 'l.id DESC, ' : '') . "c.id DESC")->result();
     }
 
     /** Contas que a rotina automática atende (ativas). */

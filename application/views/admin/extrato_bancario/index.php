@@ -16,6 +16,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         <?php if ($pode_logs) { ?>
             <nav class="eb-abas">
                 <a href="#" class="is-ativa" data-aba="extrato"><i class="fa fa-bank"></i> Extrato</a>
+                <a href="#" data-aba="revogado"><i class="fa fa-ban"></i> Revogado</a>
                 <a href="#" data-aba="logs"><i class="fa fa-list-alt"></i> Logs</a>
             </nav>
         <?php } ?>
@@ -27,6 +28,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <i class="fa fa-bank fa-2x"></i>
                     <p>Nenhuma conta bancária no Open Finance para o seu usuário.</p>
                     <p class="eb-sub">Para ver o extrato aqui, fale com a MaestriaTech: a conta é configurada pela equipe da MaestriaTech, dentro da quantidade de contas contratada.</p>
+                    <p class="eb-sub">Conta com a autorização revogada volta a aparecer aqui depois que o titular autorizar de novo no banco.</p>
                 </div>
             </div>
         <?php } else { ?>
@@ -92,6 +94,37 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         </div>
 
         <?php if ($pode_logs) { ?>
+            <div id="eb-aba-revogado" style="display:none">
+                <div class="box">
+                    <div class="box-header with-border eb-toolbar">
+                        <input type="search" id="eb-rev-busca" class="form-control eb-conta" placeholder="Unidade, conta, CNPJ/CPF ou mensagem">
+                        <button type="button" class="btn btn-default" id="eb-rev-atualizar"><i class="fa fa-refresh"></i> Atualizar</button>
+                        <span class="eb-sub" id="eb-rev-total" style="margin-left:auto"></span>
+                    </div>
+                    <div id="eb-rev-alerta"></div>
+                    <div class="box-body table-responsive no-padding">
+                        <table class="table eb-tabela">
+                            <thead>
+                                <tr>
+                                    <th>Unidade</th>
+                                    <th>Conta</th>
+                                    <th style="width:150px">Titular</th>
+                                    <th style="width:130px">Revogada em</th>
+                                    <th style="width:150px">Revogada por</th>
+                                    <th>Mensagem da TecnoSpeed</th>
+                                    <th style="width:170px">Situação agora</th>
+                                    <th style="width:50px"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="eb-rev-linhas"></tbody>
+                        </table>
+                    </div>
+                    <div class="box-footer eb-sub">
+                        A conta revogada sai da aba Extrato e fica aqui até o titular autorizar de novo no banco. Quando o banco libera, ela volta
+                        sozinha para o Extrato.
+                    </div>
+                </div>
+            </div>
             <div id="eb-aba-logs" style="display:none">
                 <div class="box">
                     <div class="box-header with-border eb-toolbar">
@@ -457,9 +490,54 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('.eb-abas a').removeClass('is-ativa');
             $(this).addClass('is-ativa');
             $('#eb-aba-extrato').toggle(aba === 'extrato');
+            $('#eb-aba-revogado').toggle(aba === 'revogado');
             $('#eb-aba-logs').toggle(aba === 'logs');
+            if (aba === 'revogado' && revogadas === null) { carregarRevogadas(); }
             if (aba === 'logs' && !carregado) { carregar(true); }
         });
+
+        /* ---- Aba Revogado ---- */
+        var revogadas = null;
+        function mostrarRevogadas() {
+            var termo = $.trim($('#eb-rev-busca').val()).toLowerCase();
+            var digitos = termo.replace(/\D/g, '');
+            var lista = $.grep(revogadas || [], function (c) {
+                var texto = [c.unidade, c.nome, c.detalhe, c.titular, c.mensagem, c.revogada_por].join(' ').toLowerCase();
+                return !termo || texto.indexOf(termo) !== -1 || (digitos.length >= 3 && c.titular.replace(/\D/g, '').indexOf(digitos) !== -1);
+            });
+            var $t = $('#eb-rev-linhas').empty();
+            $('#eb-rev-total').text(lista.length + (lista.length === 1 ? ' conta revogada' : ' contas revogadas'));
+            if (!lista.length) {
+                $t.append(el('tr').append(el('td', 'eb-vazio', termo ? 'Nenhuma conta revogada com esse texto.' : 'Nenhuma conta revogada.').attr('colspan', 8)));
+                return;
+            }
+            $.each(lista, function (i, c) {
+                var $tr = el('tr').append(el('td', '', c.unidade || '–'));
+                var $conta = el('td', '', c.nome);
+                if (c.detalhe !== c.nome) { $conta.append(el('div', 'eb-sub', c.detalhe)); }
+                $tr.append($conta).append(el('td', '', c.titular || '–')).append(el('td', '', c.revogada_em || '–'));
+                $tr.append(el('td', '', c.revogada_por || '–')).append(el('td', '', c.mensagem || '–'));
+                $tr.append(el('td', '', c.situacao + (c.ativa ? '' : ' · inativa')));
+                var $acao = el('td');
+                if (c.ativa) {
+                    $acao.append(el('button', 'btn btn-default btn-xs eb-rev-abrir').attr({type: 'button', 'data-id': c.id, 'data-nome': c.nome, title: 'Corrigir hash ou gerar link novo'})
+                        .append(el('i', 'fa fa-wrench')));
+                }
+                $t.append($tr.append($acao));
+            });
+        }
+        function carregarRevogadas() {
+            $('#eb-rev-alerta, #eb-rev-total').empty();
+            $('#eb-rev-linhas').empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 8).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...')));
+            $.ajax({url: '<?php echo site_url('extrato_bancario/revogadas') ?>', dataType: 'json'})
+                .done(function (r) { revogadas = r.contas; mostrarRevogadas(); })
+                .fail(function (xhr) {
+                    $('#eb-rev-linhas').empty();
+                    $('#eb-rev-alerta').append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível carregar as contas revogadas')));
+                });
+        }
+        $('#eb-rev-busca').on('input', mostrarRevogadas);
+        $('#eb-rev-atualizar').on('click', carregarRevogadas);
 
         function filtros(inicio) {
             return {
@@ -516,6 +594,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         /* ---- Corrigir hash ---- */
         var urlHash = '<?php echo site_url('extrato_bancario') ?>/';
         var contaHash = null;
+        var nomeHash = '';
         var corrigido = false;
         function alertaHash(tipo, texto) {
             var $a = $('#eb-hash-alerta').empty();
@@ -565,7 +644,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             }
         }
         function nomeConta() {
-            return $('#eb-conta option:selected').text();
+            return nomeHash;
         }
         function corrigir(hash) {
             confirmar('Corrigir o hash desta conta?',
@@ -585,8 +664,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 .fail(function (xhr) { alertaHash('danger', erroDe(xhr, 'Não foi possível corrigir o hash')); })
                 .always(function () { $b.prop('disabled', false); });
         }
-        $('#eb-hash').on('click', function () {
-            contaHash = $('#eb-conta').val();
+        $('#eb-hash').on('click', function () { abrirConta($('#eb-conta').val(), $('#eb-conta option:selected').text()); });
+        $(document).on('click', '.eb-rev-abrir', function () { abrirConta($(this).attr('data-id'), $(this).attr('data-nome')); });
+        function abrirConta(id, nome) {
+            contaHash = id;
+            nomeHash = nome;
             if (!contaHash) { return; }
             corrigido = false;
             alertaHash();
@@ -598,7 +680,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#eb-hash-sub').text('');
             $('#eb-hash-modal').modal('show');
             carregarHashes();
-        });
+        }
         $('#eb-hash-procurar').on('click', function () { corrigir(''); });
         $('#eb-hash-usar').on('click', function () {
             var hash = $.trim($('#eb-hash-novo').val());
