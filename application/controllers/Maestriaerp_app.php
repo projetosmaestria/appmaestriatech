@@ -360,6 +360,11 @@ class Maestriaerp_app extends CI_Controller {
      * limite de consultas por IP). O token do Open Finance (open_finance_tokens) vale só para os aplicativos de
      * terceiros em api/open_finance/* (Open_finance_api), nunca aqui.
      * { "grupo": "12345678", "limite": 3, "em_uso_xkey": 1 }
+     *
+     * Com "conta" ({ banco, agencia, conta, hash } da conta que o ERP vai ligar), devolve também o total em uso conferido na
+     * TecnoSpeed: em_uso (MaestriaTech + ERP, conectadas ou aguardando a autorização, sem a própria conta), pendentes e
+     * sem_acesso (a TecnoSpeed não reconhece um dos CNPJs: o ERP soma também as contas dele). "documentos": CNPJs das
+     * filiais do ERP; só os do mesmo grupo são conferidos. Sem resposta da TecnoSpeed: 503.
      */
     public function open_finance_licenca()
     {
@@ -372,7 +377,7 @@ class Maestriaerp_app extends CI_Controller {
                 JOIN habilitacoes_produto hp ON hp.id_cliente = u.id AND hp.id_produto = ? AND hp.status = 'S'
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 LIMIT 1",
-            array(self::ID_PRODUTO, $cnpj))->row();
+            array($this->produto_id(), $cnpj))->row();
         if (!$saxweb) {
             $this->responder_json(array('erro' => true, 'msg' => 'CNPJ não encontrado ou sem o MaestriaTech ERP habilitado.'), 404);
             return;
@@ -386,7 +391,31 @@ class Maestriaerp_app extends CI_Controller {
             return;
         }
         $licenca = $this->of_contas->licenca($grupo);
-        $this->responder_json(array('grupo' => $grupo, 'limite' => (int) $licenca['limite'], 'em_uso_xkey' => $this->of_contas->ativas($grupo)));
+        $resposta = array('grupo' => $grupo, 'limite' => (int) $licenca['limite'], 'em_uso_xkey' => $this->of_contas->ativas($grupo));
+        $conta = $this->lista_enviada('conta');
+        if ($conta && $resposta['limite'] > 0) {
+            $documentos = array($titular !== '' ? $titular : $cnpj);
+            foreach (array_slice($this->lista_enviada('documentos'), 0, 30) as $d) {
+                $d = is_string($d) ? Open_finance_contas_model::digitos($d) : '';
+                if (Open_finance_contas_model::grupo($d) === $grupo) {
+                    $documentos[] = $d;
+                }
+            }
+            $ignorar = array();
+            foreach (array('hash', 'banco', 'agencia', 'conta') as $campo) {
+                $ignorar[$campo] = isset($conta[$campo]) && is_scalar($conta[$campo]) ? trim((string) $conta[$campo]) : '';
+            }
+            @set_time_limit(120);
+            $this->load->library('open_finance_xkey');
+            $uso = $this->open_finance_xkey->uso($grupo, true, $ignorar, $documentos);
+            if ($uso['falha'] !== '') {
+                log_message('error', 'Open Finance: licença do grupo ' . $grupo . ' sem conferir na TecnoSpeed (' . $uso['falha'] . ')');
+                $this->responder_json(array('erro' => true, 'msg' => 'Não foi possível conferir na TecnoSpeed as contas em uso. Tente de novo.'), 503);
+                return;
+            }
+            $resposta += array('em_uso' => $uso['usadas'], 'pendentes' => $uso['pendentes'], 'sem_acesso' => $uso['sem_acesso']);
+        }
+        $this->responder_json($resposta);
     }
 
     /** Confere o token_api da habilitação do MaestriaTech ERP do CNPJ; responde 401 e devolve false se não confere. */
@@ -399,7 +428,7 @@ class Maestriaerp_app extends CI_Controller {
                 WHERE REPLACE(REPLACE(REPLACE(TRIM(u.cnpj), '.', ''), '/', ''), '-', '') = ?
                 ORDER BY hp.id DESC
                 LIMIT 1",
-            array(self::ID_PRODUTO, $cnpj))->row();
+            array($this->produto_id(), $cnpj))->row();
 
         if (!$habilitacao || trim((string) $habilitacao->token_api) === '' || $token === '' || !hash_equals(trim((string) $habilitacao->token_api), $token)) {
             $this->responder_json(array('erro' => true, 'msg' => 'Token inválido para este CNPJ.'), 401);
@@ -526,6 +555,17 @@ class Maestriaerp_app extends CI_Controller {
 
         $json = json_decode($this->input->raw_input_stream, true);
         return is_array($json) && isset($json[$nome]) && is_scalar($json[$nome]) ? $json[$nome] : '';
+    }
+
+    // Campo que é uma lista ou um objeto (formulário ou corpo JSON); array() se não veio
+    private function lista_enviada($nome)
+    {
+        $valor = $this->input->post($nome);
+        if ($valor === null) {
+            $json = json_decode($this->input->raw_input_stream, true);
+            $valor = is_array($json) && isset($json[$nome]) ? $json[$nome] : null;
+        }
+        return is_array($valor) ? $valor : array();
     }
 
     /**

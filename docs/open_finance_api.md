@@ -22,13 +22,20 @@ As contas **não são cadastradas pelo MaestriaTech**: entram só pela API (`POS
 "Usuários" do módulo OpenFinance (com 5, cabem 5 contas).
 
 As vagas são somadas entre a matriz e as filiais (mesma raiz de CNPJ). Se o cliente também tem o MaestriaTech ERP vigente,
-as contas ativas pelo ERP também ocupam vaga.
+as contas ligadas pelo ERP também ocupam vaga.
+
+Ocupam vaga a conta conectada e a **pendente** (aguardando a autorização, em validação no banco ou com falha na conexão):
+com 3 contratadas, 1 ativa e 2 pendentes, a próxima é recusada com 409 até uma das pendentes ser revogada. A revogada e a
+desligada não ocupam vaga, e a mesma conta bancária cadastrada mais de uma vez pelo ERP conta uma vez só. Pendente do ERP
+que não vai mais ser usada: a equipe da MaestriaTech desliga em Open Finance > contas do pagador > Desligar.
 
 O MaestriaTech ERP confere a mesma licença antes de ligar uma conta (Contas movimento > Open Finance): consulta
 `POST maestriaerp_app/open_finance_licenca` (`cnpj` = CNPJ da empresa com o MaestriaTech ERP habilitado, `titular` = CNPJ da
 filial da conta; **sem token**: quem chama é a API do MaestriaTech ERP, nossa), que devolve `limite` (Usuários do módulo
-OpenFinance do grupo) e `em_uso_xkey` (contas do grupo cadastradas por esta API); soma as contas com o Open Finance
-ligado no banco dele e recusa a conta nova sem vaga. O token desta API (`X-Token`) é só dos aplicativos de terceiros
+OpenFinance do grupo) e `em_uso_xkey` (contas do grupo cadastradas por esta API). Com `conta` (`hash`, `banco`, `agencia` e
+`conta` da que está sendo ligada, que não conta contra ela mesma) e `documentos` (CNPJs das filiais do grupo), devolve
+também `em_uso` (total conferido na TecnoSpeed), `pendentes` e `sem_acesso` (a TecnoSpeed não reconhece um dos CNPJs: o ERP
+considera também as contas ligadas no banco dele); 503 se a TecnoSpeed não responder. O ERP recusa a conta nova sem vaga. O token desta API (`X-Token`) é só dos aplicativos de terceiros
 em `api/open_finance/*`; o MaestriaTech ERP nunca o pede nem o envia.
 
 ## Autenticação
@@ -133,7 +140,7 @@ da licença do token (de todos os titulares):
   "vagas": { "limite": 3, "em_uso": 1, "livres": 2, "observacao": "..." } }
 ```
 
-`em_uso` conta só as contas do MaestriaTech; as do MaestriaTech ERP são conferidas na TecnoSpeed ao cadastrar uma conta nova.
+`em_uso` conta só as contas do MaestriaTech, inclusive as pendentes de autorização; as do MaestriaTech ERP são conferidas na TecnoSpeed ao cadastrar uma conta nova.
 
 ## GET /api/open_finance/extrato?conta=12&inicio=2026-12-01&fim=2026-12-14
 

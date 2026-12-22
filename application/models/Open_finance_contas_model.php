@@ -9,8 +9,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * Limite = soma da quantidade do módulo OpenFinance (ID_MODULO_OPEN_FINANCE) nas habilitações vigentes do produto
  * "SAX - OpenFinance" (ID_PRODUTO_OPEN_FINANCE) das unidades do grupo, o mesmo critério de "Habilitações ativas" da tela
  * Open Finance (Open_finance_model::habilitacoes_por_documento).
- * Em uso = contas ativas daqui + (só se o grupo tem o SAX Web ERP vigente) as contas ativas na TecnoSpeed habilitadas
- * pelo ERP (contadas na hora pela Open_finance_xkey, consulta à TecnoSpeed).
+ * Em uso = contas ativas daqui, autorizadas ou não, + (só se o grupo tem o MaestriaTech ERP vigente) as contas habilitadas pelo
+ * ERP, conectadas ou pendentes de autorização (contadas na hora por Open_finance_xkey::uso, consulta à TecnoSpeed).
  */
 class Open_finance_contas_model extends CI_Model {
 
@@ -150,12 +150,19 @@ class Open_finance_contas_model extends CI_Model {
         return (int) $this->db->where(array('grupo' => $grupo, 'situacao' => 'A'))->count_all_results(self::TABELA);
     }
 
-    /** Todos os accountHash daqui (ativos ou não): não contam como contas do ERP. */
+    /** Das ativas, as que o banco ainda não liberou (esperando a autorização, em validação ou com falha): ocupam vaga. */
+    public function pendentes($grupo)
+    {
+        return (int) $this->db->where(array('grupo' => $grupo, 'situacao' => 'A'))
+            ->where("IFNULL(situacao_banco, '') <> 'LIBERADO'", null, false)->count_all_results(self::TABELA);
+    }
+
+    /** Todos os accountHash daqui (não contam como contas do ERP): array(hash => a conta está ativa aqui?). */
     public function hashes()
     {
         $hashes = array();
-        foreach ($this->db->select('account_hash')->get(self::TABELA)->result() as $l) {
-            $hashes[$l->account_hash] = true;
+        foreach ($this->db->select('account_hash, situacao')->get(self::TABELA)->result() as $l) {
+            $hashes[$l->account_hash] = $l->situacao === 'A';
         }
         return $hashes;
     }

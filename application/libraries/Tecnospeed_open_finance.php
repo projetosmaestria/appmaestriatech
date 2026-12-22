@@ -283,6 +283,20 @@ class Tecnospeed_open_finance {
         return $contas;
     }
 
+    /** Contas bancárias pendentes (autorização, validação ou falha) sem nenhum cadastro ativo: ocupam vaga no limite. */
+    public static function contar_pendentes($contas)
+    {
+        $grupos = array();
+        foreach ($contas as $c) {
+            if ($c['ativa']) {
+                $grupos[$c['grupo']] = false;
+            } elseif (in_array($c['estado'], array('pendente', 'validacao', 'falha'), true) && !isset($grupos[$c['grupo']])) {
+                $grupos[$c['grupo']] = true;
+            }
+        }
+        return count(array_filter($grupos));
+    }
+
     /** Quantos cadastros ativos sobram (o que passa de um por conta bancária). */
     public static function contar_repetidas($contas)
     {

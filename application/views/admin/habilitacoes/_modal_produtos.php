@@ -884,7 +884,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $.post(urlBase + 'open_finance_uso', {id_cliente: clienteAtual.id}, null, 'json')
                 .done(function(r) {
                     var u = r.uso;
-                    ofCarregar(painel, 'Em uso: ' + u.usadas + ' de ' + u.limite + ' conta(s): ' + u.aqui + ' aqui e ' + u.erp + ' no MaestriaTech ERP.'
+                    ofCarregar(painel, 'Em uso: ' + u.usadas + ' de ' + u.limite + ' conta(s): ' + u.aqui + ' aqui e ' + u.erp + ' no MaestriaTech ERP' + (u.pendentes ? ' (' + u.pendentes + ' sem a autorização concluída no banco)' : '') + '.'
                         + (u.falha ? ' Não foi possível consultar tudo na TecnoSpeed (' + u.falha + ').' : ''), u.usadas > u.limite || u.falha ? 'warning' : 'info');
                 })
                 .fail(function(xhr) { ofCarregar(painel, ofErro(xhr, 'Não foi possível conferir o uso.'), 'danger'); });

@@ -62,29 +62,38 @@ class Open_finance_xkey {
      * ------------------------------------------------------------------- */
 
     /**
-     * Uso do grupo: array(limite, saxweb, aqui (contas ativas no MaestriaTech), erp (ativas na TecnoSpeed pelo ERP,
-     * só com o SAX Web vigente), usadas, falha (consulta da TecnoSpeed que não respondeu)).
+     * Uso do grupo: array(limite, saxweb, aqui (contas ativas no MaestriaTech, autorizadas ou não), erp (contas na
+     * TecnoSpeed pelo ERP, só com o SAX Web vigente), usadas, pendentes (das usadas, as que ainda não estão liberadas),
+     * sem_acesso (a TecnoSpeed não reconhece um dos CNPJs como pagador), falha (consulta que não respondeu)).
+     * A conta pendente de autorização, em validação no banco ou com falha ocupa vaga; a revogada e a desligada, não. Cada
+     * conta bancária conta uma vez, mesmo com cadastros repetidos.
+     * $erp: true conta as do ERP mesmo sem o SAX Web vigente. $ignorar: conta que está sendo ligada (hash, banco,
+     * agencia, conta), que não conta contra ela mesma. $documentos: outros CNPJs do grupo para conferir.
      */
-    public function uso($grupo)
+    public function uso($grupo, $erp = false, $ignorar = null, $documentos = array())
     {
         $licenca = $this->CI->of_contas->licenca($grupo);
-        $uso = array('limite' => (int) $licenca['limite'], 'saxweb' => $licenca['saxweb'], 'aqui' => $this->CI->of_contas->ativas($grupo), 'erp' => 0, 'falha' => '');
-        if ($licenca['saxweb']) {
-            $documentos = array();
+        $uso = array('limite' => (int) $licenca['limite'], 'saxweb' => $licenca['saxweb'], 'aqui' => $this->CI->of_contas->ativas($grupo), 'erp' => 0,
+            'pendentes' => $this->CI->of_contas->pendentes($grupo), 'sem_acesso' => false, 'falha' => '');
+        if ($licenca['saxweb'] || $erp) {
             foreach ($licenca['unidades'] as $u) {
                 $documentos[] = $u['documento'];
             }
             try {
                 $daqui = $this->CI->of_contas->hashes();
-                foreach ($this->ts()->consultar($documentos) as $p) {
+                foreach ($this->ts()->consultar($documentos, true) as $p) {
                     if ($p['erro'] !== '') {
-                        $uso['falha'] = $p['erro'];
+                        // CNPJ que a TecnoSpeed não reconhece como pagador: não há conta para contar
+                        if (preg_match('/^Pagador: Acesso n[aã]o autorizado/iu', $p['erro'])) {
+                            $uso['sem_acesso'] = true;
+                        } else {
+                            $uso['falha'] = $p['erro'];
+                        }
                         continue;
                     }
-                    foreach ($p['contas'] as $c) {
-                        if ($c['ativa'] && !empty($c['hash']) && !isset($daqui[$c['hash']])) {
-                            $uso['erp']++;
-                        }
+                    foreach ($this->ocupadas_pelo_erp($p['contas'], $daqui, $ignorar) as $ativa) {
+                        $uso['erp']++;
+                        $uso['pendentes'] += $ativa ? 0 : 1;
                     }
                 }
             } catch (RuntimeException $e) {
@@ -93,6 +102,39 @@ class Open_finance_xkey {
         }
         $uso['usadas'] = $uso['aqui'] + $uso['erp'];
         return $uso;
+    }
+
+    // Contas bancárias do pagador que ocupam vaga pelo ERP: array(grupo => liberada?). Fora: as do MaestriaTech e a $ignorar
+    private function ocupadas_pelo_erp($contas, $daqui, $ignorar)
+    {
+        $ocupadas = array();
+        $fora = array();
+        foreach ($contas as $c) {
+            if (!empty($daqui[$c['hash']])
+                || ($ignorar && (($ignorar['hash'] !== '' && $c['hash'] === $ignorar['hash'])
+                    || $this->mesma_conta_bancaria(array('bankCode' => $c['banco'], 'agency' => strtok($c['agencia'], '-'), 'accountNumber' => strtok($c['conta'], '-')),
+                        $ignorar['banco'], $ignorar['agencia'], $ignorar['conta'])))) {
+                $fora[$c['grupo']] = true;
+            }
+            if (!isset($daqui[$c['hash']]) && in_array($c['estado'], array('ativa', 'pendente', 'validacao', 'falha'), true)) {
+                $ocupadas[$c['grupo']] = !empty($ocupadas[$c['grupo']]) || $c['estado'] === 'ativa';
+            }
+        }
+        return array_diff_key($ocupadas, $fora);
+    }
+
+    // "3 já estão em uso (1 no MaestriaTech, 2 no MaestriaTech ERP; 2 aguardando autorização)" e o que fazer
+    private function texto_sem_vaga($uso, $acao)
+    {
+        return 'Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso ('
+            . $uso['aqui'] . ' no MaestriaTech' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no MaestriaTech ERP' : '')
+            . ($uso['pendentes'] ? '; ' . $uso['pendentes'] . ' ainda sem a autorização concluída no banco' : '') . '). '
+            . ($uso['pendentes'] ? 'Aguarde a autorização das pendentes, revogue uma conta' : 'Revogue uma conta') . ' ' . $acao;
+    }
+
+    private function sem_resposta_do_erp($uso)
+    {
+        return new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
     }
 
     /* ---------------------------------------------------------------------
@@ -154,16 +196,15 @@ class Open_finance_xkey {
             if ($repetida) {
                 return $repetida;
             }
-            $uso = $this->uso($grupo);
+            $uso = $this->uso($grupo, false, array('hash' => '', 'banco' => $banco, 'agencia' => $agencia, 'conta' => $conta));
             if ($uso['limite'] <= 0) {
                 throw new RuntimeException('Este cliente não tem licença vigente do Open Finance (produto SAX - OpenFinance, módulo OpenFinance).', 403);
             }
             if ($uso['falha'] !== '') {
-                throw new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
+                throw $this->sem_resposta_do_erp($uso);
             }
             if ($uso['usadas'] + 1 > $uso['limite']) {
-                throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso ('
-                    . $uso['aqui'] . ' no MaestriaTech' . ($uso['saxweb'] ? ', ' . $uso['erp'] . ' no MaestriaTech ERP' : '') . '). Aumente a quantidade do módulo OpenFinance na habilitação ou inative uma conta.', 409);
+                throw new RuntimeException($this->texto_sem_vaga($uso, 'ou aumente a quantidade do módulo OpenFinance na habilitação.'), 409);
             }
 
             // Pagador (titular). Já cadastrado: só garante o extrato ativo.
@@ -195,6 +236,13 @@ class Open_finance_xkey {
                 $aqui = $this->CI->of_contas->por_hash($hash);
                 if ($aqui) {
                     return $this->ja_cadastrada($aqui, $d);
+                }
+                // Cadastro com o extrato desligado (ex.: pendente que a equipe desligou para liberar a vaga): liga de novo
+                if (isset($na_tecnospeed['statementActived']) && $na_tecnospeed['statementActived'] === false) {
+                    $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($hash), $pagador, array('statementActived' => true));
+                    if ($r['erro'] !== '') {
+                        throw new RuntimeException('A TecnoSpeed não religou o extrato desta conta: ' . $r['erro'], 502);
+                    }
                 }
                 $nova = $this->CI->of_contas->incluir(array(
                     'unidade_id' => (int) $unidade->id, 'grupo' => $grupo, 'cnpj_pagador' => $pagador,
@@ -588,13 +636,13 @@ class Open_finance_xkey {
             throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.', 409);
         }
         try {
-            $uso = $this->uso($conta->grupo);
+            $uso = $this->uso($conta->grupo, false, array('hash' => (string) $conta->account_hash, 'banco' => $conta->banco, 'agencia' => strtok($conta->agencia, '-'),
+                'conta' => strtok($conta->conta, '-')));
             if ($uso['falha'] !== '') {
-                throw new RuntimeException('Não foi possível contar as contas do MaestriaTech ERP deste cliente na TecnoSpeed (' . $uso['falha'] . '). Tente de novo.', 503);
+                throw $this->sem_resposta_do_erp($uso);
             }
             if ($uso['usadas'] + 1 > $uso['limite']) {
-                throw new RuntimeException('Limite de contas atingido: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas']
-                    . ' já está(ão) em uso. Revogue uma conta para liberar a vaga ou peça à MaestriaTech para aumentar a quantidade.', 409);
+                throw new RuntimeException($this->texto_sem_vaga($uso, 'ou peça à MaestriaTech para aumentar a quantidade.'), 409);
             }
             $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P',
                 'sinc_mensagem' => 'Reativada pelo cliente: aguardando o titular autorizar pelo link.', 'pausa_ate' => null,
@@ -780,6 +828,50 @@ class Open_finance_xkey {
         return $feitos;
     }
 
+    /**
+     * Desliga o extrato de uma conta que não está conectada ao banco (pendente, em validação, com falha ou revogada), para
+     * liberar a vaga. Confere a situação antes: conectada ou em uso no MaestriaTech é recusada. Devolve o texto da conta.
+     */
+    public function desligar_pendente($documento, $hash)
+    {
+        $documento = preg_replace('/\D/', '', (string) $documento);
+        $pagadores = $this->ts()->consultar(array($documento), true);
+        $p = isset($pagadores['d' . $documento]) ? $pagadores['d' . $documento] : null;
+        if (!$p || $p['erro'] !== '') {
+            throw new RuntimeException($p ? $p['erro'] : 'CNPJ não consultado na TecnoSpeed.', 502);
+        }
+        $conta = null;
+        foreach ($p['contas'] as $c) {
+            if ($hash !== '' && $c['hash'] === $hash) {
+                $conta = $c;
+            }
+        }
+        if (!$conta) {
+            throw new RuntimeException('Conta não encontrada na TecnoSpeed para este CNPJ.', 404);
+        }
+        if ($conta['estado'] === 'ativa') {
+            throw new RuntimeException('Esta conta está conectada ao banco: atualize a tela. Nada foi alterado.', 409);
+        }
+        if (!$conta['ligada'] || $conta['estado'] === 'desligada') {
+            throw new RuntimeException('Esta conta já está desligada: atualize a tela.', 409);
+        }
+        $aqui = $this->CI->of_contas->por_hash($hash);
+        if ($aqui && $aqui->situacao === 'A') {
+            throw new RuntimeException('Esta conta é da API do MaestriaTech: para liberar a vaga, inative-a em Habilitações > Ver Token API.', 409);
+        }
+        $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($hash), $documento, array('statementActived' => false));
+        if ($r['erro'] !== '') {
+            throw new RuntimeException('A TecnoSpeed não desligou a conta: ' . $r['erro'], 502);
+        }
+        $texto = 'Banco ' . $conta['banco'] . ' · Ag. ' . $conta['agencia'] . ' · C/C ' . $conta['conta'] . ' desligada';
+        foreach ($p['contas'] as $c) {
+            if ($c['hash'] !== $hash && $c['grupo'] === $conta['grupo'] && in_array($c['estado'], array('ativa', 'pendente', 'validacao', 'falha'), true)) {
+                return $texto . '. A conta tem outro cadastro ligado, que continua ocupando a vaga.';
+            }
+        }
+        return $texto . ': não ocupa mais vaga.';
+    }
+
     // GET /account/{hash}: os dados da conta (com accountHash) ou null
     private function consultar_hash($pagador, $hash)
     {
@@ -851,9 +943,13 @@ class Open_finance_xkey {
             throw new RuntimeException('Outra conta está sendo habilitada agora. Tente de novo em instantes.', 409);
         }
         try {
-            $uso = $this->uso($conta->grupo);
+            $uso = $this->uso($conta->grupo, false, array('hash' => (string) $conta->account_hash, 'banco' => $conta->banco, 'agencia' => strtok($conta->agencia, '-'),
+                'conta' => strtok($conta->conta, '-')));
+            if ($uso['falha'] !== '') {
+                throw $this->sem_resposta_do_erp($uso);
+            }
             if ($uso['usadas'] + 1 > $uso['limite']) {
-                throw new RuntimeException('Sem vaga para reativar: a licença permite ' . $uso['limite'] . ' conta(s) e ' . $uso['usadas'] . ' já está(ão) em uso.');
+                throw new RuntimeException($this->texto_sem_vaga($uso, 'ou aumente a quantidade na habilitação.'), 409);
             }
             $campos = array('situacao' => 'A', 'pausa_ate' => null, 'alterada_em' => date('Y-m-d H:i:s'), 'alterada_por' => (int) $user_id ?: null);
             if ($conta->situacao_banco === self::REVOGADA_CLIENTE) {

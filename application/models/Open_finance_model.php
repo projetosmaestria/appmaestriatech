@@ -162,6 +162,8 @@ class Open_finance_model extends CI_Model {
             'contas_total' => $ativo ? (int) $p['contas_total'] : 0,
             'contas_ativas' => $ativo ? (int) $p['contas_ativas'] : 0,
             'contas' => $ativo ? $p['contas'] : array(),
+            // Contas bancárias ainda sem a autorização concluída: não estão ativas, mas ocupam vaga
+            'contas_pendentes' => $ativo ? Tecnospeed_open_finance::contar_pendentes($p['contas']) : 0,
             // Cadastros ativos que sobram: a mesma conta bancária cadastrada mais de uma vez
             'contas_repetidas' => $ativo ? Tecnospeed_open_finance::contar_repetidas($p['contas']) : 0,
             'erro' => (string) $p['erro'],

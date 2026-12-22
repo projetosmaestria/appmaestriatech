@@ -210,6 +210,41 @@ class Open_finance extends Admin_Controller {
             }, $feitos), 'strlen'))) : '')), $ok === 0 ? 502 : 200);
     }
 
+    // Desliga uma conta que não está conectada ao banco, para liberar a vaga (POST documento, hash). Mesma permissão das duplicadas.
+    public function desligar_pendente()
+    {
+        if (!$this->exigir_acesso('desligar_repetidas')) {
+            return;
+        }
+        if ($this->input->method() !== 'post') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão da tela.'), 405);
+            return;
+        }
+        $documento = $this->documento_habilitado($this->input->post('documento'));
+        if ($documento === null) {
+            return;
+        }
+        $hash = $this->input->post('hash');
+        $hash = is_string($hash) ? trim($hash) : '';
+        session_write_close();
+        @set_time_limit(self::TEMPO_LIMITE_SEG);
+        $this->load->library('open_finance_xkey');
+        try {
+            $resultado = $this->open_finance_xkey->desligar_pendente($documento, $hash);
+        } catch (RuntimeException $e) {
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 502);
+            return;
+        }
+        try {
+            $this->load->model('auditorias_model');
+            $this->auditorias_model->create('open_finance', 'desligar_pendente', 'Desligou uma conta sem conexão do Open Finance do pagador '
+                . $this->formatar_documento($documento) . ': ' . $resultado . ' (hash ' . $hash . ')');
+        } catch (Exception $e) {
+            log_message('error', 'Open Finance: auditoria não gravada (' . $e->getMessage() . ').');
+        }
+        $this->responder_json(array('erro' => false, 'msg' => $resultado));
+    }
+
     public function historico()
     {
         if (!$this->exigir_acesso('historico')) {
@@ -349,7 +384,7 @@ class Open_finance extends Admin_Controller {
         $mensagens = array(
             'index' => 'Você não tem permissão para consultar o Open Finance.',
             'apurar' => 'Você não tem permissão para executar o apurador do Open Finance.',
-            'desligar_repetidas' => 'Você não tem permissão para desligar cadastros duplicados do Open Finance.',
+            'desligar_repetidas' => 'Você não tem permissão para desligar cadastros do Open Finance.',
             'historico' => 'Você não tem permissão para consultar o histórico de apurações do Open Finance.',
         );
         $this->responder_json(array('erro' => true, 'msg' => $mensagens[$permissao]), 403);

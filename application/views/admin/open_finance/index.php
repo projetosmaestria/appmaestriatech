@@ -72,7 +72,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 <div class="box-footer of-legenda">
                     <strong>Pode ativar</strong>: quantas contas o cliente pode ter, somando as habilitações vigentes do SAX - OpenFinance com o módulo liberado.
                     <strong>Contas ativas</strong>: contas conectadas ao banco e com o extrato ligado na TecnoSpeed (clique no número para ver todas).
-                    As que aguardam autorização, revogadas, com falha ou desligadas não contam.
+                    <strong>Pendentes</strong>: aguardando autorização, em validação ou com falha; não estão ativas, mas ocupam vaga até autorizar, revogar ou desligar.
+                    Revogadas e desligadas não ocupam vaga.
                     <strong>Duplicadas</strong>: a mesma conta bancária cadastrada mais de uma vez; cada cadastro ativo conta como uma conta.
                 </div>
             </div>
@@ -190,6 +191,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .of-link-contas { cursor: pointer; border-bottom: 1px dashed #3c8dbc; color: inherit; }
     .of-link-contas:hover { color: #3c8dbc; text-decoration: none; }
     .of-chip { display: inline-block; margin: 2px 6px 2px 0; padding: 3px 9px; border-radius: 10px; font-size: 12px; white-space: nowrap; border: 1px solid #b7e3c8; background: #e8f6ee; color: #1d6b40; }
+    .of-desligar-conta { border: 0; background: none; padding: 0 0 0 4px; color: #dd4b39; font-weight: 600; }
+    .of-desligar-conta:hover { text-decoration: underline; }
     .of-chip.is-inativa { background: #f0f1f3; border-color: #d2d6de; color: #777; }
     .of-chip.is-aviso { background: #fff4e0; border-color: #f5cf8e; color: #8a5a00; }
     .of-contas > td { padding-top: 0 !important; background: #fbfcfd; }
@@ -285,6 +288,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     var $chip = el('span', 'of-chip' + (!c.ativa ? ' is-inativa' : (c.repetida ? ' is-aviso' : '')));
                     $chip.append(el('i', 'fa ' + (c.ativa ? 'fa-check-circle' : 'fa-ban')));
                     $chip.append(document.createTextNode(' ' + (partes.join(' · ') || 'Conta') + ' · ' + (estadosConta[c.estado] || (c.ativa ? 'ativa' : 'inativa')) + (c.duplicada ? ' · duplicada' : '')));
+                    if (podeDesligar && c.hash && c.ligada && !c.ativa) {
+                        $chip.append(' ').append(el('button', 'of-desligar-conta', 'Desligar').attr({type: 'button', 'data-hash': c.hash, 'data-conta': partes.join(' · '),
+                            title: 'Desligar a conta para liberar a vaga'}));
+                    }
                     $td.append($chip);
                 });
             }
@@ -344,6 +351,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 }
                 $tr.append(celulaNumero(l.habilitacoes_ativas, '',
                     $.inArray(l.situacao, ['sobra', 'sem_pagador', 'nao_cadastrado', 'pagador_inativo']) !== -1 ? 'is-aviso' : ''));
+                // Ocupam vaga no limite até o titular autorizar (só na consulta atual)
+                if (l.contas_pendentes > 0) { $contas.append(el('small', '', '+ ' + l.contas_pendentes + (l.contas_pendentes === 1 ? ' pendente' : ' pendentes'))); }
                 $tr.append($contas);
 
                 var $situacao = el('td', 'of-situacao').append(labelSituacao(l.situacao));
@@ -401,6 +410,30 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         };
 
         $(document).on('click', '.of-repetidas', function () { abrirRepetidas($(this).closest('tr').data('item')); });
+
+        // Confirmação pelo Swal; sem ele (CDN fora do ar), o confirm do navegador
+        function confirmar(titulo, texto, acao) {
+            if (!window.Swal) {
+                if (window.confirm(titulo + '\n\n' + texto)) { acao(); }
+                return;
+            }
+            Swal.fire({title: titulo, text: texto, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sim, desligar',
+                cancelButtonText: 'Cancelar', confirmButtonColor: '#dd4b39', reverseButtons: true, focusCancel: true})
+                .then(function (r) { if (r.isConfirmed) { acao(); } });
+        }
+
+        // Conta sem conexão com o banco (pendente, em validação, com falha ou revogada): desliga para liberar a vaga
+        $(document).on('click', '.of-desligar-conta', function () {
+            var $botao = $(this);
+            var l = $botao.closest('tr').data('item');
+            confirmar('Desligar esta conta?', (l.pagador || l.unidade) + ' · ' + $botao.attr('data-conta')
+                + ': a conta deixa de ocupar vaga. Se o titular ainda estiver autorizando no banco, ele terá de recomeçar pelo sistema.', function () {
+                $botao.prop('disabled', true);
+                $.ajax({url: urlBase + 'desligar_pendente', type: 'POST', data: {documento: l.documento, hash: $botao.attr('data-hash')}, dataType: 'json', timeout: 200000})
+                    .done(function (d) { consultar(); alerta($('#of-alerta'), 'success', d.msg); })
+                    .fail(function (xhr) { $botao.prop('disabled', false); alerta($('#of-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível desligar a conta')); });
+            });
+        });
 
         function abrirRepetidas(l) {
             $('#of-modal-titulo').text('Contas duplicadas: ' + (l.pagador || l.unidade));
@@ -460,16 +493,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             atualizar();
             $botao.on('click', function () {
                 var hashes = marcados().map(function () { return this.value; }).get();
-                var titulo = hashes.length === 1 ? 'Desligar 1 cadastro duplicado?' : 'Desligar ' + hashes.length + ' cadastros duplicados?';
-                var texto = (l.pagador || l.unidade) + ': os cadastros marcados deixam de contar como contas ativas na TecnoSpeed. Os desmarcados não mudam.';
-                // Sem o Swal (CDN fora do ar), o confirm do navegador
-                if (!window.Swal) {
-                    if (window.confirm(titulo + '\n\n' + texto)) { desligar(hashes); }
-                    return;
-                }
-                Swal.fire({title: titulo, text: texto, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sim, desligar',
-                    cancelButtonText: 'Cancelar', confirmButtonColor: '#dd4b39', reverseButtons: true, focusCancel: true})
-                    .then(function (r) { if (r.isConfirmed) { desligar(hashes); } });
+                confirmar(hashes.length === 1 ? 'Desligar 1 cadastro duplicado?' : 'Desligar ' + hashes.length + ' cadastros duplicados?',
+                    (l.pagador || l.unidade) + ': os cadastros marcados deixam de contar como contas ativas na TecnoSpeed. Os desmarcados não mudam.',
+                    function () { desligar(hashes); });
             });
             function desligar(hashes) {
                 $botao.prop('disabled', true).text('Desligando...');
