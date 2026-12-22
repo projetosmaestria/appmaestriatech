@@ -37,6 +37,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         <option value="">Todas as situações</option>
                         <option value="divergencias">Só divergências</option>
                         <option value="pagadores">Só pagadores ativos</option>
+                        <option value="repetidas">Com contas duplicadas</option>
                         <?php foreach ($situacoes as $codigo => $rotulo) { ?>
                             <option value="<?php echo html_escape($codigo) ?>"><?php echo html_escape($rotulo) ?></option>
                         <?php } ?>
@@ -68,6 +69,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 </div>
                 <div class="box-footer of-legenda">
                     <strong>Contas ativas TecnoSpeed</strong>: contas do pagador com extrato Open Finance ativo (clique no número para ver as contas).
+                    <strong>Duplicadas</strong>: a mesma conta bancária cadastrada mais de uma vez no pagador; cada cadastro ativo conta como uma conta.
                     <strong>Habilitações MaestriaTech</strong>: quantidade de contas do módulo OpenFinance em todas as habilitações do produto SAX - OpenFinance da unidade;
                     <strong>ativas</strong>: só nas habilitações vigentes com o módulo liberado. Cada unidade com habilitação é consultada
                     na TecnoSpeed pelo CNPJ, como pagador; só as contas de pagador ativo contam.
@@ -246,14 +248,16 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             if (!l.contas || !l.contas.length) {
                 $td.append(el('span', 'of-sub', 'Nenhuma conta cadastrada para este pagador na TecnoSpeed.'));
             } else {
-                $.each(l.contas, function (i, c) {
+                // As da mesma conta bancária ficam juntas (grupo só vem na consulta atual)
+                var contas = l.contas.slice().sort(function (a, b) { return (a.grupo || 0) - (b.grupo || 0) || (b.ativa ? 1 : 0) - (a.ativa ? 1 : 0); });
+                $.each(contas, function (i, c) {
                     var partes = [];
                     if (c.banco) { partes.push('Banco ' + c.banco); }
                     if (c.agencia) { partes.push('Ag. ' + c.agencia); }
                     if (c.conta) { partes.push('C/C ' + c.conta); }
-                    var $chip = el('span', 'of-chip' + (c.ativa ? '' : ' is-inativa'));
+                    var $chip = el('span', 'of-chip' + (!c.ativa ? ' is-inativa' : (c.repetida ? ' is-aviso' : '')));
                     $chip.append(el('i', 'fa ' + (c.ativa ? 'fa-check-circle' : 'fa-ban')));
-                    $chip.append(document.createTextNode(' ' + (partes.join(' · ') || 'Conta') + (c.ativa ? ' · ativa' : ' · inativa')));
+                    $chip.append(document.createTextNode(' ' + (partes.join(' · ') || 'Conta') + (c.ativa ? ' · ativa' : ' · inativa') + (c.repetida ? ' · duplicada' : '')));
                     $td.append($chip);
                 });
             }
@@ -316,6 +320,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 if (inativas > 0 && l.situacao !== 'sem_habilitacao') {
                     $situacao.append(' ').append(el('span', 'label label-default', 'Habilitações inativas'));
                 }
+                if (l.contas_repetidas > 0) {
+                    var unicas = l.contas_ativas - l.contas_repetidas;
+                    $situacao.append(el('div', 'of-sub', l.contas_repetidas + (l.contas_repetidas === 1 ? ' cadastro duplicado' : ' cadastros duplicados')
+                        + ' · ' + unicas + (unicas === 1 ? ' conta diferente' : ' contas diferentes')));
+                    $situacao.append(el('button', 'btn btn-warning btn-xs of-repetidas', ' Ver duplicadas').attr('type', 'button').prepend(el('i', 'fa fa-clone')));
+                }
                 $tr.append($situacao);
                 trs.push($tr, linhaContas(l));
             });
@@ -335,6 +345,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 if (mostrar && filtro) {
                     if (filtro === 'divergencias') { mostrar = l.situacao !== 'ok'; }
                     else if (filtro === 'pagadores') { mostrar = l.na_tecnospeed; }
+                    else if (filtro === 'repetidas') { mostrar = l.contas_repetidas > 0; }
                     else { mostrar = l.situacao === filtro; }
                 }
                 $tr.toggle(mostrar);
@@ -351,6 +362,87 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             e.preventDefault();
             $(this).closest('tr').next('tr.of-contas').toggle();
         });
+
+        /* ---------------- contas duplicadas ---------------- */
+
+        var podeDesligar = <?php echo $pode_desligar ? 'true' : 'false' ?>;
+        var acoes = {
+            manter: {texto: 'Manter', classe: 'label-success'},
+            desligar: {texto: 'Pode desligar', classe: 'label-danger'},
+            escolher: {texto: 'Escolher', classe: 'label-warning'},
+            nao_conferido: {texto: 'Não conferido', classe: 'label-default'}
+        };
+
+        $(document).on('click', '.of-repetidas', function () { abrirRepetidas($(this).closest('tr').data('item')); });
+
+        function abrirRepetidas(l) {
+            $('#of-modal-titulo').text('Contas duplicadas: ' + (l.pagador || l.unidade));
+            $('#of-modal-subtitulo').text(formatarDocumento(l.documento) + ' · ' + l.contas_ativas + ' ativas na TecnoSpeed · ' + l.habilitacoes_ativas + ' habilitadas');
+            var $corpo = $('#of-modal-corpo').empty().append(el('div', 'of-vazio').append(el('i', 'fa fa-spinner fa-spin'))
+                .append(document.createTextNode(' Conferindo cada cadastro na TecnoSpeed (pode levar um minuto)...')));
+            $('#of-modal').modal('show');
+            $.ajax({url: urlBase + 'repetidas', data: {documento: l.documento}, dataType: 'json', timeout: 200000})
+                .done(function (r) { mostrarRepetidas($corpo, l, r); })
+                .fail(function (xhr) { $corpo.empty().append(el('div', 'alert alert-danger', mensagemErro(xhr, 'Não foi possível conferir as contas'))); });
+        }
+
+        function mostrarRepetidas($corpo, l, r) {
+            $corpo.empty();
+            if (!r.grupos.length) {
+                $corpo.append(el('div', 'alert alert-success', 'Nenhuma conta duplicada neste pagador.'));
+                return;
+            }
+            var $aviso = $('<div>').appendTo($corpo);
+            $corpo.append(el('p', 'of-sub', 'Já vêm marcados os cadastros sem conexão de uma conta que está conectada em outro cadastro. Desligar para o extrato deles e '
+                + 'os tira da contagem de contas ativas; o cadastro conectado ao banco não é alterado.'));
+            var $tbody = el('tbody');
+            $.each(r.grupos, function (g, itens) {
+                var c0 = itens[0];
+                $tbody.append(el('tr').append(el('td', 'of-nome', 'Banco ' + c0.banco + ' · Ag. ' + c0.agencia + ' · C/C ' + c0.conta
+                    + (c0.operacao ? ' · Operação ' + c0.operacao : '') + ' (' + itens.length + ' cadastros)').attr('colspan', 5)));
+                $.each(itens, function (i, c) {
+                    var livre = podeDesligar && (c.acao === 'desligar' || c.acao === 'escolher');
+                    var $marca = el('input').attr({type: 'checkbox', 'data-grupo': g, title: 'Desligar este cadastro'}).val(c.hash)
+                        .prop('checked', livre && c.acao === 'desligar').prop('disabled', !livre);
+                    $tbody.append(el('tr').append(el('td', 'text-center').append($marca)).append(el('td', 'of-cnpj', c.hash)).append(el('td', '', c.status || '–'))
+                        .append(el('td').append(el('span', 'label ' + acoes[c.acao].classe, acoes[c.acao].texto))).append(el('td', 'of-sub', c.motivo)));
+                });
+            });
+            $corpo.append(el('div', 'table-responsive').append(el('table', 'table of-tabela').append(el('thead').append(el('tr')
+                .append(el('th', 'text-center', 'Desligar')).append(el('th', '', 'Hash')).append(el('th', '', 'Conexão')).append(el('th', '', 'O que fazer')).append(el('th', '', 'Motivo'))))
+                .append($tbody)));
+            if (!podeDesligar) { return; }
+            var $botao = el('button', 'btn btn-danger').attr('type', 'button').css('margin-top', '12px').appendTo($corpo);
+            function marcados() { return $tbody.find('input:checked'); }
+            function atualizar() {
+                var n = marcados().length;
+                $botao.text(n ? 'Desligar ' + n + (n === 1 ? ' cadastro' : ' cadastros') : 'Nenhum cadastro marcado').prop('disabled', !n);
+            }
+            $tbody.on('change', 'input', function () {
+                // Pelo menos um cadastro de cada conta fica
+                var $grupo = $tbody.find('input[data-grupo="' + $(this).attr('data-grupo') + '"]');
+                if (this.checked && $grupo.filter(':checked').length === $grupo.length) {
+                    this.checked = false;
+                    alerta($aviso, 'warning', 'Mantenha pelo menos um cadastro de cada conta.');
+                }
+                atualizar();
+            });
+            atualizar();
+            $botao.on('click', function () {
+                var hashes = marcados().map(function () { return this.value; }).get();
+                if (!window.confirm('Desligar ' + hashes.length + ' cadastro(s) duplicado(s) de ' + (l.pagador || l.unidade) + ' na TecnoSpeed?')) { return; }
+                $botao.prop('disabled', true).text('Desligando...');
+                $tbody.find('input').prop('disabled', true);
+                $.ajax({url: urlBase + 'desligar_repetidas', type: 'POST', data: {documento: l.documento, hashes: hashes}, dataType: 'json', timeout: 200000})
+                    .done(function (d) {
+                        $corpo.empty().append(el('div', 'alert alert-' + (d.erro ? 'warning' : 'success'), d.msg));
+                        consultar();
+                    })
+                    .fail(function (xhr) {
+                        $corpo.empty().append(el('div', 'alert alert-danger', mensagemErro(xhr, 'Não foi possível desligar os cadastros')));
+                    });
+            });
+        }
 
         /* ---------------- comparação atual ---------------- */
 

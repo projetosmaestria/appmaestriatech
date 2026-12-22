@@ -8,6 +8,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *
  * - index: a tela; a comparação é carregada por consultar() (consulta na hora, só leitura).
  * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela) e grava a fotografia.
+ * - repetidas e desligar_repetidas: a mesma conta bancária cadastrada mais de uma vez no pagador (cada cadastro ativo conta
+ *   como conta em uso). A primeira confere cada cadastro na TecnoSpeed; a segunda desliga o extrato dos que sobram.
  * - historico, detalhe e comparar: só os dados gravados nas apurações (nada da TecnoSpeed nem das habilitações atuais).
  *
  * Integração com a TecnoSpeed em libraries/Tecnospeed_open_finance.php; regras e gravação em models/Open_finance_model.php.
@@ -37,6 +39,7 @@ class Open_finance extends Admin_Controller {
         $this->data['breadcrumb'] = $this->breadcrumbs->show();
         $this->data['message'] = $this->session->flashdata('message');
         $this->data['pode_apurar'] = $this->ion_auth->has_permissao('open_finance', 'apurar');
+        $this->data['pode_desligar'] = $this->ion_auth->has_permissao('open_finance', 'desligar_repetidas');
         $this->data['pode_historico'] = $this->ion_auth->has_permissao('open_finance', 'historico');
         $this->data['situacoes'] = $this->open_finance_model->situacoes();
         $this->data['rotulos_situacoes'] = $this->open_finance_model->rotulos_situacoes();
@@ -132,6 +135,78 @@ class Open_finance extends Admin_Controller {
             'msg' => 'Apuração nº ' . $id . ' concluída: ' . count($linhas) . ' unidades/pagadores gravados.'));
     }
 
+    // Cadastros duplicados de um pagador, conferidos um a um na TecnoSpeed (GET documento). Só leitura.
+    public function repetidas()
+    {
+        if (!$this->exigir_acesso('index')) {
+            return;
+        }
+        $documento = $this->documento_habilitado($this->input->get('documento'));
+        if ($documento === null) {
+            return;
+        }
+        session_write_close();
+        @set_time_limit(self::TEMPO_LIMITE_SEG);
+        $this->load->library('open_finance_xkey');
+        try {
+            $r = $this->open_finance_xkey->repetidas($documento);
+        } catch (RuntimeException $e) {
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 502);
+            return;
+        }
+        $this->responder_json(array('erro' => false) + $r);
+    }
+
+    // Desliga o extrato dos cadastros duplicados escolhidos (POST documento, hashes[]).
+    public function desligar_repetidas()
+    {
+        if (!$this->exigir_acesso('desligar_repetidas')) {
+            return;
+        }
+        if ($this->input->method() !== 'post') {
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão da tela.'), 405);
+            return;
+        }
+        $documento = $this->documento_habilitado($this->input->post('documento'));
+        if ($documento === null) {
+            return;
+        }
+        $hashes = array_values(array_unique(array_filter(array_map(function ($h) {
+            return is_string($h) ? trim($h) : '';
+        }, (array) $this->input->post('hashes')), 'strlen')));
+        if (!$hashes) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Escolha pelo menos um cadastro para desligar.'), 422);
+            return;
+        }
+        session_write_close();
+        @set_time_limit(self::TEMPO_LIMITE_SEG);
+        $this->load->library('open_finance_xkey');
+        try {
+            $feitos = $this->open_finance_xkey->desligar_repetidas($documento, $hashes);
+        } catch (RuntimeException $e) {
+            $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 502);
+            return;
+        }
+        $ok = 0;
+        $textos = array();
+        foreach ($feitos as $f) {
+            $ok += $f['ok'] ? 1 : 0;
+            $textos[] = $f['conta'] . ' (hash ' . $f['hash'] . '): ' . ($f['ok'] ? 'desligado' : 'não desligado, ' . $f['erro']);
+        }
+        try {
+            $this->load->model('auditorias_model');
+            $this->auditorias_model->create('open_finance', 'desligar_repetidas', 'Desligou cadastros duplicados do Open Finance do pagador '
+                . $this->formatar_documento($documento) . ":\n- " . implode("\n- ", $textos));
+        } catch (Exception $e) {
+            log_message('error', 'Open Finance: auditoria não gravada (' . $e->getMessage() . ').');
+        }
+        $falhas = count($feitos) - $ok;
+        $this->responder_json(array('erro' => $falhas > 0, 'desligados' => $ok, 'itens' => $feitos,
+            'msg' => $ok . ' cadastro(s) desligado(s).' . ($falhas ? ' ' . $falhas . ' não foi(ram): ' . implode('; ', array_unique(array_filter(array_map(function ($f) {
+                return $f['erro'];
+            }, $feitos), 'strlen'))) : '')), $ok === 0 ? 502 : 200);
+    }
+
     public function historico()
     {
         if (!$this->exigir_acesso('historico')) {
@@ -209,6 +284,17 @@ class Open_finance extends Admin_Controller {
 
     /* ------------------------------------------------------------------ */
 
+    // CNPJ/CPF (só dígitos) de uma unidade com habilitação, como na tela; senão responde o erro e devolve null.
+    private function documento_habilitado($valor)
+    {
+        $documento = is_string($valor) ? preg_replace('/\D/', '', $valor) : '';
+        if ($documento !== '' && in_array($documento, $this->open_finance_model->documentos_habilitados($this->open_finance_model->habilitacoes_por_documento()), true)) {
+            return $documento;
+        }
+        $this->responder_json(array('erro' => true, 'msg' => 'CNPJ sem habilitação de Open Finance.'), 404);
+        return null;
+    }
+
     // Consulta a TecnoSpeed e as habilitações agora. Lança RuntimeException quando a TecnoSpeed falha.
     private function comparacao_atual()
     {
@@ -250,6 +336,7 @@ class Open_finance extends Admin_Controller {
         $mensagens = array(
             'index' => 'Você não tem permissão para consultar o Open Finance.',
             'apurar' => 'Você não tem permissão para executar o apurador do Open Finance.',
+            'desligar_repetidas' => 'Você não tem permissão para desligar cadastros duplicados do Open Finance.',
             'historico' => 'Você não tem permissão para consultar o histórico de apurações do Open Finance.',
         );
         $this->responder_json(array('erro' => true, 'msg' => $mensagens[$permissao]), 403);

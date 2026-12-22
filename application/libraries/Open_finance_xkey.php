@@ -607,6 +607,113 @@ class Open_finance_xkey {
         return $this->CI->of_contas->por_id($conta->id);
     }
 
+    /* ---------------------------------------------------------------------
+     * Cadastros duplicados (tela Open Finance)
+     * ------------------------------------------------------------------- */
+
+    const MAX_CONSULTAS_REPETIDAS = 60;
+
+    /**
+     * Cadastros ativos da mesma conta bancária no pagador (CNPJ), com o que fazer em cada um. Só consulta: um
+     * GET /account/{hash} por cadastro. acao: 'manter' (conexão com o banco ativa, ou em uso aqui), 'desligar' (outro
+     * cadastro da mesma conta é o conectado), 'escolher' (nenhum conectado: a pessoa decide qual fica) ou
+     * 'nao_conferido'. Lança RuntimeException se a TecnoSpeed não responder.
+     */
+    public function repetidas($documento)
+    {
+        $documento = preg_replace('/\D/', '', (string) $documento);
+        $pagadores = $this->ts()->consultar(array($documento));
+        $p = isset($pagadores['d' . $documento]) ? $pagadores['d' . $documento] : null;
+        if (!$p || $p['erro'] !== '') {
+            throw new RuntimeException($p ? $p['erro'] : 'CNPJ não consultado na TecnoSpeed.', 502);
+        }
+        $consultas = 0;
+        $grupos = array();
+        foreach ($p['contas'] as $c) {
+            if (empty($c['repetida'])) {
+                continue;
+            }
+            $acc = $consultas++ < self::MAX_CONSULTAS_REPETIDAS ? $this->consultar_hash($documento, $c['hash']) : null;
+            $aqui = $this->CI->of_contas->por_hash($c['hash']);
+            // Caixa: a mesma numeração em operações diferentes são contas diferentes
+            $operacao = $acc && !empty($acc['accountType']) ? (string) $acc['accountType'] : '';
+            $grupos[$c['grupo'] . '|' . $operacao][] = array(
+                'hash' => $c['hash'], 'banco' => $c['banco'], 'agencia' => $c['agencia'], 'conta' => $c['conta'], 'operacao' => $operacao,
+                'conferida' => (bool) $acc, 'conectada' => $acc && $this->conexao_ativa($acc), 'status' => $acc ? $this->status_da_conta($acc) : '',
+                'aqui' => $aqui && $aqui->situacao === 'A',
+            );
+        }
+        $resultado = array();
+        foreach ($grupos as $itens) {
+            if (count($itens) < 2) {
+                continue;
+            }
+            $conectadas = 0;
+            $falhas = 0;
+            foreach ($itens as $i) {
+                $conectadas += $i['conectada'] ? 1 : 0;
+                $falhas += $i['conferida'] ? 0 : 1;
+            }
+            foreach ($itens as $k => $i) {
+                if (!$i['conferida']) {
+                    $acao = array('nao_conferido', 'A TecnoSpeed não respondeu sobre este cadastro. Tente de novo.');
+                } elseif ($i['conectada']) {
+                    $acao = array('manter', $conectadas > 1 ? 'Conectado ao banco, mas há ' . $conectadas . ' conectados: confira no ERP qual está em uso.' : 'Conectado ao banco: é o que traz o extrato.');
+                } elseif ($i['aqui']) {
+                    $acao = array('manter', 'Em uso pela API do MaestriaTech.');
+                } elseif ($conectadas > 0) {
+                    $acao = array('desligar', 'Sem conexão com o banco; a mesma conta já está conectada em outro cadastro.');
+                } elseif ($falhas > 0) {
+                    $acao = array('nao_conferido', 'Falta conferir outro cadastro desta conta, que pode ser o conectado. Tente de novo.');
+                } else {
+                    $acao = array('escolher', 'Nenhum cadastro desta conta está conectado: escolha quais desligar e mantenha um.');
+                }
+                $itens[$k]['acao'] = $acao[0];
+                $itens[$k]['motivo'] = $acao[1];
+            }
+            $resultado[] = $itens;
+        }
+        return array('documento' => $documento, 'nome' => $p['nome'], 'grupos' => $resultado);
+    }
+
+    /**
+     * Desliga o extrato (PUT /account/{hash} statementActived false) dos cadastros duplicados escolhidos: deixam de contar
+     * como conta ativa. O cadastro continua na TecnoSpeed e pode ser religado. Confere tudo de novo antes: só desliga o que
+     * repetidas() permite e nunca todos os cadastros de uma conta. Devolve array(array(hash, conta, ok, erro)).
+     */
+    public function desligar_repetidas($documento, $hashes)
+    {
+        $escolhidos = array_fill_keys(array_map('strval', $hashes), true);
+        $analise = $this->repetidas($documento);
+        $desligar = array();
+        foreach ($analise['grupos'] as $itens) {
+            $restam = 0;
+            foreach ($itens as $i) {
+                if (!isset($escolhidos[$i['hash']])) {
+                    $restam++;
+                    continue;
+                }
+                if ($i['acao'] !== 'desligar' && $i['acao'] !== 'escolher') {
+                    throw new RuntimeException('O cadastro ' . substr($i['hash'], 0, 6) . '... não pode ser desligado: ' . $i['motivo'] . ' Nada foi alterado.', 422);
+                }
+                $desligar[] = $i;
+            }
+            if ($restam === 0) {
+                throw new RuntimeException('Mantenha pelo menos um cadastro de cada conta. Nada foi alterado.', 422);
+            }
+        }
+        if (count($desligar) !== count($escolhidos)) {
+            throw new RuntimeException('A situação dos cadastros mudou desde a conferência. Confira de novo. Nada foi alterado.', 409);
+        }
+        $feitos = array();
+        foreach ($desligar as $i) {
+            $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($i['hash']), $analise['documento'], array('statementActived' => false));
+            $feitos[] = array('hash' => $i['hash'], 'conta' => 'Banco ' . $i['banco'] . ' · Ag. ' . $i['agencia'] . ' · C/C ' . $i['conta'],
+                'ok' => $r['erro'] === '', 'erro' => $r['erro']);
+        }
+        return $feitos;
+    }
+
     // GET /account/{hash}: os dados da conta (com accountHash) ou null
     private function consultar_hash($pagador, $hash)
     {

@@ -166,8 +166,65 @@ class Tecnospeed_open_finance {
                 $p['contas_ativas']++;
             }
         }
+        $p['contas'] = self::marcar_repetidas($p['contas']);
         $p['situacao'] = 'ativo';
         return $p;
+    }
+
+    /**
+     * Cadastros da mesma conta bancária (cada POST /account gera outro accountHash): 'grupo' = número igual para a mesma
+     * conta e 'repetida' = há mais de um cadastro ATIVO dela (cada um conta como uma conta em uso).
+     * Mesma conta: mesmo banco e número, dígito igual quando os dois têm, e a agência compara pelo começo (a TecnoSpeed
+     * pode devolver a agência com o dígito colado).
+     */
+    public static function marcar_repetidas($contas)
+    {
+        $partes = function ($v) {
+            $p = explode('-', (string) $v, 2);
+            return array(ltrim(preg_replace('/\D/', '', $p[0]), '0'), isset($p[1]) ? strtoupper(trim($p[1])) : '');
+        };
+        $grupos = array();
+        foreach ($contas as $i => $c) {
+            $banco = ltrim(preg_replace('/\D/', '', (string) $c['banco']), '0');
+            list($agencia) = $partes($c['agencia']);
+            list($numero, $digito) = $partes($c['conta']);
+            $achado = null;
+            if ($numero !== '' && $agencia !== '') {
+                foreach ($grupos as $g => $d) {
+                    if ($d['banco'] === $banco && $d['numero'] === $numero && ($digito === '' || $d['digito'] === '' || $d['digito'] === $digito)
+                        && (strpos($d['agencia'], $agencia) === 0 || strpos($agencia, $d['agencia']) === 0)) {
+                        $achado = $g;
+                        break;
+                    }
+                }
+            }
+            if ($achado === null) {
+                $achado = count($grupos);
+                $grupos[$achado] = array('banco' => $banco, 'agencia' => $agencia === '' ? '?' : $agencia, 'numero' => $numero === '' ? '?' : $numero, 'digito' => $digito, 'ativas' => 0);
+            } elseif ($grupos[$achado]['digito'] === '') {
+                $grupos[$achado]['digito'] = $digito;
+            }
+            $contas[$i]['grupo'] = $achado;
+            $grupos[$achado]['ativas'] += $c['ativa'] ? 1 : 0;
+        }
+        foreach ($contas as $i => $c) {
+            $contas[$i]['repetida'] = $c['ativa'] && $grupos[$c['grupo']]['ativas'] > 1;
+        }
+        return $contas;
+    }
+
+    /** Quantos cadastros ativos sobram (o que passa de um por conta bancária). */
+    public static function contar_repetidas($contas)
+    {
+        $repetidas = 0;
+        $vistos = array();
+        foreach ($contas as $c) {
+            if (!empty($c['repetida'])) {
+                $repetidas += isset($vistos[$c['grupo']]) ? 1 : 0;
+                $vistos[$c['grupo']] = true;
+            }
+        }
+        return $repetidas;
     }
 
     /**
