@@ -288,7 +288,8 @@ class Open_finance_model extends CI_Model {
         foreach ($linhas as $l) {
             $contas = array();
             foreach ($l['contas'] as $c) {
-                $contas[] = array('banco' => $c['banco'], 'agencia' => $c['agencia'], 'conta' => $c['conta'], 'ativa' => (bool) $c['ativa']);
+                $contas[] = array('banco' => $c['banco'], 'agencia' => $c['agencia'], 'conta' => $c['conta'], 'ativa' => (bool) $c['ativa'],
+                    'estado' => $c['estado']);
             }
             $itens[] = array(
                 'apuracao_id' => (int) $id_apuracao,
@@ -402,7 +403,7 @@ class Open_finance_model extends CI_Model {
         }
 
         $linhas = array();
-        $campos = array('habilitacoes_total', 'habilitacoes_ativas', 'contas_ativas');
+        $campos = array('habilitacoes_ativas', 'contas_ativas');
         foreach (array_unique(array_merge(array_keys($base), array_keys($atual))) as $chave) {
             $a = isset($base[$chave]) ? $base[$chave] : null;
             $b = isset($atual[$chave]) ? $atual[$chave] : null;

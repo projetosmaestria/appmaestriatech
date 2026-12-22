@@ -12,6 +12,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     <section class="content of-page">
         <?php if (!empty($message)) { echo $message; } ?>
 
+        <div class="of-topo">
         <nav class="of-abas">
             <a href="#" class="is-ativa" data-aba="atual"><i class="fa fa-exchange"></i> Comparação atual</a>
             <a href="#" data-aba="erros"><i class="fa fa-exclamation-triangle"></i> Erros <span class="label label-danger" id="of-erros-total" style="display:none"></span></a>
@@ -19,12 +20,13 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 <a href="#" data-aba="historico"><i class="fa fa-history"></i> Histórico de apurações</a>
             <?php } ?>
         </nav>
+        </div>
 
         <div id="of-aba-atual">
             <div class="row">
                 <div class="col-md-3 col-sm-6"><a href="#" class="of-kpi" data-filtro="pagadores"><span>Pagadores ativos</span><strong class="text-light-blue" id="of-kpi-pagadores">–</strong><small>na TecnoSpeed</small></a></div>
+                <div class="col-md-3 col-sm-6"><div class="of-kpi"><span>Pode ativar</span><strong class="text-purple" id="of-kpi-habilitacoes">–</strong><small id="of-kpi-habilitacoes-detalhe">contas liberadas nas habilitações</small></div></div>
                 <div class="col-md-3 col-sm-6"><div class="of-kpi"><span>Contas ativas</span><strong class="text-green" id="of-kpi-contas">–</strong><small id="of-kpi-contas-detalhe">na TecnoSpeed</small></div></div>
-                <div class="col-md-3 col-sm-6"><div class="of-kpi"><span>Habilitações ativas</span><strong class="text-purple" id="of-kpi-habilitacoes">–</strong><small id="of-kpi-habilitacoes-detalhe">no MaestriaTech</small></div></div>
                 <div class="col-md-3 col-sm-6"><a href="#" class="of-kpi" data-filtro="divergencias"><span>Divergências</span><strong class="text-red" id="of-kpi-divergencias">–</strong><small id="of-kpi-divergencias-detalhe">para conferir</small></a></div>
             </div>
 
@@ -57,23 +59,21 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                                 <th>Pagador</th>
                                 <th style="width:165px">CNPJ</th>
                                 <th>Unidade</th>
-                                <th class="text-center" style="width:120px">Contas ativas TecnoSpeed</th>
-                                <th class="text-center" style="width:110px">Habilitações MaestriaTech</th>
-                                <th class="text-center" style="width:120px">Habilitações ativas MaestriaTech</th>
+                                <th class="text-center" style="width:120px">Pode ativar</th>
+                                <th class="text-center" style="width:120px">Contas ativas</th>
                                 <th style="width:190px">Situação</th>
                             </tr>
                         </thead>
                         <tbody id="of-linhas">
-                            <tr><td colspan="7" class="of-vazio"><i class="fa fa-spinner fa-spin"></i> Consultando a TecnoSpeed e as habilitações...</td></tr>
+                            <tr><td colspan="6" class="of-vazio"><i class="fa fa-spinner fa-spin"></i> Consultando a TecnoSpeed e as habilitações...</td></tr>
                         </tbody>
                     </table>
                 </div>
                 <div class="box-footer of-legenda">
-                    <strong>Contas ativas TecnoSpeed</strong>: contas do pagador com extrato Open Finance ativo (clique no número para ver as contas).
-                    <strong>Duplicadas</strong>: a mesma conta bancária cadastrada mais de uma vez no pagador; cada cadastro ativo conta como uma conta.
-                    <strong>Habilitações MaestriaTech</strong>: quantidade de contas do módulo OpenFinance em todas as habilitações do produto SAX - OpenFinance da unidade;
-                    <strong>ativas</strong>: só nas habilitações vigentes com o módulo liberado. Cada unidade com habilitação é consultada
-                    na TecnoSpeed pelo CNPJ, como pagador; só as contas de pagador ativo contam.
+                    <strong>Pode ativar</strong>: quantas contas o cliente pode ter, somando as habilitações vigentes do SAX - OpenFinance com o módulo liberado.
+                    <strong>Contas ativas</strong>: contas conectadas ao banco e com o extrato ligado na TecnoSpeed (clique no número para ver todas).
+                    As que aguardam autorização, revogadas, com falha ou desligadas não contam.
+                    <strong>Duplicadas</strong>: a mesma conta bancária cadastrada mais de uma vez; cada cadastro ativo conta como uma conta.
                 </div>
             </div>
         </div>
@@ -86,7 +86,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                             <tr>
                                 <th>Unidade</th>
                                 <th style="width:165px">CNPJ</th>
-                                <th class="text-center" style="width:120px">Habilitações ativas MaestriaTech</th>
+                                <th class="text-center" style="width:120px">Pode ativar</th>
                                 <th>Erro na consulta</th>
                             </tr>
                         </thead>
@@ -121,8 +121,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                                     <th style="width:160px">Data/Hora</th>
                                     <th>Usuário</th>
                                     <th class="text-center" style="width:90px">Unidades</th>
+                                    <th class="text-center" style="width:110px">Pode ativar</th>
                                     <th class="text-center" style="width:110px">Contas ativas</th>
-                                    <th class="text-center" style="width:120px">Habilitações ativas</th>
                                     <th class="text-center" style="width:110px">Divergências</th>
                                     <th style="width:120px">Status</th>
                                     <th style="width:120px">Ação</th>
@@ -157,7 +157,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 </div>
 
 <style>
-    .of-abas { display: flex; gap: 4px; margin-bottom: 15px; border-bottom: 1px solid #d2d6de; }
+    .of-topo { display: flex; align-items: center; margin-bottom: 15px; border-bottom: 1px solid #d2d6de; }
+    .of-topo > .btn { margin-left: auto; flex-shrink: 0; }
+    .of-abas { display: flex; flex-wrap: wrap; gap: 4px; }
     .of-abas a { padding: 8px 16px; color: #555; border-bottom: 3px solid transparent; margin-bottom: -1px; font-weight: 600; }
     .of-abas a:hover { color: #3c8dbc; }
     .of-abas a.is-ativa { color: #3c8dbc; border-bottom-color: #3c8dbc; }
@@ -204,6 +206,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .of-de-para .of-sub { margin: 0 3px; }
 </style>
 
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script type="text/javascript">
     // jQuery do tema só existe depois do rodapé: tudo roda no load.
     window.addEventListener('load', function () {
@@ -267,7 +271,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         }
 
         function linhaContas(l) {
-            var $td = el('td').attr('colspan', 7);
+            var $td = el('td').attr('colspan', 6);
             if (!l.contas || !l.contas.length) {
                 $td.append(el('span', 'of-sub', 'Nenhuma conta cadastrada para este pagador na TecnoSpeed.'));
             } else {
@@ -280,12 +284,19 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     if (c.conta) { partes.push('C/C ' + c.conta); }
                     var $chip = el('span', 'of-chip' + (!c.ativa ? ' is-inativa' : (c.repetida ? ' is-aviso' : '')));
                     $chip.append(el('i', 'fa ' + (c.ativa ? 'fa-check-circle' : 'fa-ban')));
-                    $chip.append(document.createTextNode(' ' + (partes.join(' · ') || 'Conta') + (c.ativa ? ' · ativa' : ' · inativa') + (c.repetida ? ' · duplicada' : '')));
+                    $chip.append(document.createTextNode(' ' + (partes.join(' · ') || 'Conta') + ' · ' + (estadosConta[c.estado] || (c.ativa ? 'ativa' : 'inativa')) + (c.duplicada ? ' · duplicada' : '')));
                     $td.append($chip);
                 });
             }
-            return el('tr', 'of-contas').hide().append($td);
+            // Duplicadas que não contam como ativas (sem conexão): sem aviso na linha, mas ainda dá para desligar
+            if (!l.contas_repetidas && $.grep(l.contas || [], function (c) { return c.duplicada; }).length) {
+                $td.append(el('button', 'btn btn-default btn-xs of-repetidas', ' Ver duplicadas').attr('type', 'button').prepend(el('i', 'fa fa-clone')));
+            }
+            return el('tr', 'of-contas').data('item', l).hide().append($td);
         }
+
+        var estadosConta = {ativa: 'ativa', pendente: 'aguardando autorização', validacao: 'em validação no banco', revogada: 'revogada',
+            falha: 'falha na conexão', desligada: 'extrato desligado', nao_encontrada: 'não encontrada'};
 
         // Duas linhas por item: a principal e a das contas (fechada).
         function montarLinhas(linhas) {
@@ -331,18 +342,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 } else {
                     $contas.text(l.na_tecnospeed ? '–' : '0');
                 }
-                if (l.contas_total !== l.contas_ativas) { $contas.append(el('small', '', 'de ' + l.contas_total + ' cadastradas')); }
+                $tr.append(celulaNumero(l.habilitacoes_ativas, '',
+                    $.inArray(l.situacao, ['sobra', 'sem_pagador', 'nao_cadastrado', 'pagador_inativo']) !== -1 ? 'is-aviso' : ''));
                 $tr.append($contas);
 
-                $tr.append(celulaNumero(l.habilitacoes_total, l.habilitacoes_registros > 1 ? l.habilitacoes_registros + ' habilitações' : ''));
-                var inativas = l.habilitacoes_total - l.habilitacoes_ativas;
-                $tr.append(celulaNumero(l.habilitacoes_ativas, inativas > 0 ? inativas + ' inativa' + (inativas === 1 ? '' : 's') : '',
-                    $.inArray(l.situacao, ['sobra', 'sem_pagador', 'nao_cadastrado', 'pagador_inativo']) !== -1 ? 'is-aviso' : ''));
-
                 var $situacao = el('td', 'of-situacao').append(labelSituacao(l.situacao));
-                if (inativas > 0 && l.situacao !== 'sem_habilitacao') {
-                    $situacao.append(' ').append(el('span', 'label label-default', 'Habilitações inativas'));
-                }
                 if (l.contas_repetidas > 0) {
                     var unicas = l.contas_ativas - l.contas_repetidas;
                     $situacao.append(el('div', 'of-sub', l.contas_repetidas + (l.contas_repetidas === 1 ? ' cadastro duplicado' : ' cadastros duplicados')
@@ -377,7 +381,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             });
             $tbody.children('tr.of-sem-resultado').remove();
             if (!visiveis) {
-                $tbody.append(el('tr', 'of-sem-resultado').append(el('td', 'of-vazio', 'Nenhum item para a busca ou o filtro.').attr('colspan', 7)));
+                $tbody.append(el('tr', 'of-sem-resultado').append(el('td', 'of-vazio', 'Nenhum item para a busca ou o filtro.').attr('colspan', 6)));
             }
         }
 
@@ -400,7 +404,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
         function abrirRepetidas(l) {
             $('#of-modal-titulo').text('Contas duplicadas: ' + (l.pagador || l.unidade));
-            $('#of-modal-subtitulo').text(formatarDocumento(l.documento) + ' · ' + l.contas_ativas + ' ativas na TecnoSpeed · ' + l.habilitacoes_ativas + ' habilitadas');
+            $('#of-modal-subtitulo').text(formatarDocumento(l.documento) + ' · ' + 'pode ativar ' + l.habilitacoes_ativas + ' · ' + l.contas_ativas + ' ativas');
             var $corpo = $('#of-modal-corpo').empty().append(el('div', 'of-vazio').append(el('i', 'fa fa-spinner fa-spin'))
                 .append(document.createTextNode(' Conferindo cada cadastro na TecnoSpeed (pode levar um minuto)...')));
             $('#of-modal').modal('show');
@@ -456,7 +460,18 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             atualizar();
             $botao.on('click', function () {
                 var hashes = marcados().map(function () { return this.value; }).get();
-                if (!window.confirm('Desligar ' + hashes.length + ' cadastro(s) duplicado(s) de ' + (l.pagador || l.unidade) + ' na TecnoSpeed?')) { return; }
+                var titulo = hashes.length === 1 ? 'Desligar 1 cadastro duplicado?' : 'Desligar ' + hashes.length + ' cadastros duplicados?';
+                var texto = (l.pagador || l.unidade) + ': os cadastros marcados deixam de contar como contas ativas na TecnoSpeed. Os desmarcados não mudam.';
+                // Sem o Swal (CDN fora do ar), o confirm do navegador
+                if (!window.Swal) {
+                    if (window.confirm(titulo + '\n\n' + texto)) { desligar(hashes); }
+                    return;
+                }
+                Swal.fire({title: titulo, text: texto, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sim, desligar',
+                    cancelButtonText: 'Cancelar', confirmButtonColor: '#dd4b39', reverseButtons: true, focusCancel: true})
+                    .then(function (r) { if (r.isConfirmed) { desligar(hashes); } });
+            });
+            function desligar(hashes) {
                 $botao.prop('disabled', true).text('Desligando...');
                 $tbody.find('input').prop('disabled', true);
                 $.ajax({url: urlBase + 'desligar_repetidas', type: 'POST', data: {documento: l.documento, hashes: hashes}, dataType: 'json', timeout: 200000})
@@ -467,7 +482,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     .fail(function (xhr) {
                         $corpo.empty().append(el('div', 'alert alert-danger', mensagemErro(xhr, 'Não foi possível desligar os cadastros')));
                     });
-            });
+            }
         }
 
         /* ---------------- comparação atual ---------------- */
@@ -486,9 +501,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         function mostrarResumo(r) {
             $('#of-kpi-pagadores').text(r.pagadores_ativos);
             $('#of-kpi-contas').text(r.contas_ativas);
-            $('#of-kpi-contas-detalhe').text('na TecnoSpeed, de ' + r.contas_total + ' cadastradas');
+            $('#of-kpi-contas-detalhe').text('na TecnoSpeed');
             $('#of-kpi-habilitacoes').text(r.habilitacoes_ativas);
-            $('#of-kpi-habilitacoes-detalhe').text('no MaestriaTech, de ' + r.habilitacoes_total + ' cadastradas');
             $('#of-kpi-divergencias').text(r.divergencias);
             $('#of-kpi-divergencias-detalhe').text(r.sem_pagador ? r.sem_pagador + ' habilitada(s) sem pagador ativo' : 'para conferir');
         }
@@ -516,7 +530,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#of-consultado').text('Consultado em ' + dados.consultado_em);
             $linhas.empty();
             if (!linhasAtuais.length) {
-                $linhas.append(el('tr').append(el('td', 'of-vazio', 'Nenhum pagador ativo na TecnoSpeed e nenhuma unidade com habilitação ativa.').attr('colspan', 7)));
+                $linhas.append(el('tr').append(el('td', 'of-vazio', 'Nenhum pagador ativo na TecnoSpeed e nenhuma unidade com habilitação ativa.').attr('colspan', 6)));
                 return;
             }
             $linhas.append(montarLinhas(linhasAtuais));
@@ -528,12 +542,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             alerta($('#of-alerta'));
             linhasAtuais = [];
             mostrarErros([], 'Consultando a TecnoSpeed...');
-            $linhas.empty().append(el('tr').append(el('td', 'of-vazio').attr('colspan', 7)
+            $linhas.empty().append(el('tr').append(el('td', 'of-vazio').attr('colspan', 6)
                 .append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' Consultando a TecnoSpeed e as habilitações...'))));
             $.ajax({url: urlBase + 'consultar', dataType: 'json', timeout: 200000})
                 .done(mostrarComparacao)
                 .fail(function (xhr) {
-                    $linhas.empty().append(el('tr').append(el('td', 'of-vazio', 'Não foi possível montar a comparação.').attr('colspan', 7)));
+                    $linhas.empty().append(el('tr').append(el('td', 'of-vazio', 'Não foi possível montar a comparação.').attr('colspan', 6)));
                     mostrarErros([], 'Não foi possível montar a comparação.');
                     alerta($('#of-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível consultar a TecnoSpeed'));
                 })
@@ -607,8 +621,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $tr.append(el('td', '', a.usuario || '–'));
             var concluida = a.status === 'C';
             $tr.append(el('td', 'text-center', concluida ? a.unidades : '–'));
-            $tr.append(el('td', 'text-center', concluida ? a.contas_ativas : '–'));
             $tr.append(el('td', 'text-center', concluida ? a.habilitacoes_ativas : '–'));
+            $tr.append(el('td', 'text-center', concluida ? a.contas_ativas : '–'));
             $tr.append(el('td', 'text-center' + (concluida && a.divergencias ? ' text-red' : ''), concluida ? a.divergencias : '–'));
             var st = statusApuracao[a.status] || {texto: a.status, classe: 'label-default'};
             var $status = el('td').append(el('span', 'label ' + st.classe, st.texto));
@@ -683,8 +697,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         function resumoApuracao(a) {
             var $r = el('div', 'of-resumo');
             var itens = [
-                ['Pagadores ativos', a.pagadores_ativos], ['Unidades/pagadores', a.unidades], ['Contas ativas TecnoSpeed', a.contas_ativas],
-                ['Habilitações MaestriaTech', a.habilitacoes_total], ['Habilitações ativas MaestriaTech', a.habilitacoes_ativas], ['Divergências', a.divergencias]
+                ['Pagadores ativos', a.pagadores_ativos], ['Unidades/pagadores', a.unidades], ['Pode ativar', a.habilitacoes_ativas],
+                ['Contas ativas', a.contas_ativas], ['Divergências', a.divergencias]
             ];
             $.each(itens, function (i, item) {
                 $r.append(el('span').append(document.createTextNode(item[0] + ': ')).append(el('b', '', item[1])));
@@ -713,11 +727,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     var $tbody = el('tbody');
                     var $tabela = el('table', 'table of-tabela').append(el('thead').append(el('tr')
                         .append(el('th', '', 'Pagador')).append(el('th', '', 'CNPJ')).append(el('th', '', 'Unidade'))
-                        .append(el('th', 'text-center', 'Contas ativas TecnoSpeed')).append(el('th', 'text-center', 'Habilitações MaestriaTech'))
-                        .append(el('th', 'text-center', 'Habilitações ativas MaestriaTech')).append(el('th', '', 'Situação')))).append($tbody);
+                        .append(el('th', 'text-center', 'Pode ativar')).append(el('th', 'text-center', 'Contas ativas')).append(el('th', '', 'Situação')))).append($tbody);
                     $tbody.append(montarLinhas(dados.itens));
                     if (!dados.itens.length) {
-                        $tbody.append(el('tr').append(el('td', 'of-vazio', 'A apuração não teve pagadores nem unidades habilitadas.').attr('colspan', 7)));
+                        $tbody.append(el('tr').append(el('td', 'of-vazio', 'A apuração não teve pagadores nem unidades habilitadas.').attr('colspan', 6)));
                     }
                     $busca.on('input search', function () { filtrarTabela($tbody, $busca.val(), ''); });
                     $corpo.append($busca).append(el('div', 'table-responsive').append($tabela));
@@ -767,15 +780,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     var $tbody = el('tbody');
                     var $tabela = el('table', 'table of-tabela').append(el('thead').append(el('tr')
                         .append(el('th', '', 'Pagador / unidade')).append(el('th', '', 'CNPJ'))
-                        .append(el('th', 'text-center', 'Habilitações MaestriaTech')).append(el('th', 'text-center', 'Habilitações ativas MaestriaTech'))
-                        .append(el('th', 'text-center', 'Contas ativas TecnoSpeed')).append(el('th', '', 'Situação')).append(el('th', '', 'Mudança')))).append($tbody);
+                        .append(el('th', 'text-center', 'Pode ativar')).append(el('th', 'text-center', 'Contas ativas')).append(el('th', '', 'Situação')).append(el('th', '', 'Mudança')))).append($tbody);
                     $.each(dados.linhas, function (i, l) {
                         var $tr = el('tr', 'of-historico-linha').attr('data-tipo', l.tipo);
                         var $nome = el('td');
                         $nome.append(el('div', 'of-nome', l.pagador || l.unidade || '–'));
                         if (l.pagador && l.unidade) { $nome.append(el('div', 'of-sub', l.unidade)); }
                         $tr.append($nome).append(el('td', 'of-cnpj', formatarDocumento(l.documento)));
-                        $tr.append(deParaCelula(l, 'habilitacoes_total')).append(deParaCelula(l, 'habilitacoes_ativas')).append(deParaCelula(l, 'contas_ativas'));
+                        $tr.append(deParaCelula(l, 'habilitacoes_ativas')).append(deParaCelula(l, 'contas_ativas'));
                         var $sit = el('td', 'of-situacao');
                         if (l.situacao_base && l.situacao_base !== l.situacao_atual) { $sit.append(labelSituacao(l.situacao_base)).append(el('span', 'of-sub', ' → ')); }
                         if (l.situacao_atual) { $sit.append(labelSituacao(l.situacao_atual)); }
@@ -784,7 +796,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         $tr.append(el('td').append(el('span', 'label ' + t.classe, t.texto)));
                         $tbody.append($tr);
                     });
-                    var $vazio = el('tr').append(el('td', 'of-vazio', 'Nenhuma mudança entre as duas apurações.').attr('colspan', 7));
+                    var $vazio = el('tr').append(el('td', 'of-vazio', 'Nenhuma mudança entre as duas apurações.').attr('colspan', 6));
                     $tbody.append($vazio);
                     function filtrar() {
                         var so = $so.is(':checked');

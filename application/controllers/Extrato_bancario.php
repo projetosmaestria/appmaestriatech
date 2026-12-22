@@ -288,7 +288,7 @@ class Extrato_bancario extends Admin_Controller {
     public function corrigir_hash()
     {
         if ($this->input->method(true) !== 'POST') {
-            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão Corrigir hash.'), 405);
+            $this->responder_json(array('erro' => true, 'msg' => 'Use o botão Gerenciar conexão.'), 405);
             return;
         }
         $conta = $this->conta_da_equipe((int) $this->input->post('conta'));

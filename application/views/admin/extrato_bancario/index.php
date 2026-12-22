@@ -13,6 +13,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     <section class="content eb-page">
         <?php if (!empty($message)) { echo $message; } ?>
 
+        <div class="eb-topo">
         <?php if ($pode_logs) { ?>
             <nav class="eb-abas">
                 <a href="#" class="is-ativa" data-aba="extrato"><i class="fa fa-bank"></i> Extrato</a>
@@ -20,6 +21,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 <a href="#" data-aba="logs"><i class="fa fa-list-alt"></i> Logs</a>
             </nav>
         <?php } ?>
+        </div>
 
         <div id="eb-aba-extrato">
         <?php // Com unidade para escolher, os filtros aparecem mesmo sem nenhuma conta (todas revogadas, por exemplo)
@@ -60,7 +62,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <button type="button" class="btn btn-primary" id="eb-consultar"><i class="fa fa-search"></i> Consultar</button>
                     <a href="#" class="btn btn-default" id="eb-csv"><i class="fa fa-file-excel-o"></i> Exportar</a>
                     <?php if ($pode_logs) { ?>
-                        <button type="button" class="btn btn-warning" id="eb-hash" disabled title="Corrigir o hash da conta selecionada na TecnoSpeed (só a equipe da MaestriaTech)"><i class="fa fa-wrench"></i> Corrigir hash</button>
+                        <button type="button" class="btn btn-warning" id="eb-hash" disabled title="Corrigir o hash, revogar a conexão ou gerar link novo da conta selecionada (só a equipe da MaestriaTech)"><i class="fa fa-wrench"></i> Gerenciar conexão</button>
                     <?php } ?>
                 </div>
                 <div class="box-body">
@@ -182,7 +184,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <div class="modal-content">
                         <div class="modal-header">
                             <button type="button" class="close" data-dismiss="modal" aria-label="Fechar"><span aria-hidden="true">&times;</span></button>
-                            <h4 class="modal-title" id="eb-hash-titulo">Corrigir hash</h4>
+                            <h4 class="modal-title" id="eb-hash-titulo">Gerenciar conexão</h4>
                             <div class="eb-sub" id="eb-hash-sub"></div>
                         </div>
                         <div class="modal-body">
@@ -275,7 +277,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .eb-combo-lista li.is-vazio { color: #999; cursor: default; background: none; }
     .eb-caixa h5 { font-weight: 600; margin-top: 0; }
     .swal2-container { z-index: 20000 !important; }
-    .eb-abas { display: flex; gap: 4px; margin-bottom: 15px; border-bottom: 1px solid #d2d6de; }
+    .eb-topo { display: flex; align-items: center; margin-bottom: 15px; }
+    .eb-topo > .btn { margin-left: auto; flex-shrink: 0; }
+    .eb-abas { display: flex; flex-wrap: wrap; gap: 4px; }
     .eb-abas a { padding: 8px 16px; color: #555; border-bottom: 3px solid transparent; margin-bottom: -1px; font-weight: 600; }
     .eb-abas a:hover { color: #3c8dbc; }
     .eb-abas a.is-ativa { color: #3c8dbc; border-bottom-color: #3c8dbc; }
@@ -586,7 +590,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 $tr.append(el('td', '', c.situacao + (c.ativa ? '' : ' · inativa')));
                 var $acao = el('td');
                 if (c.ativa) {
-                    $acao.append(el('button', 'btn btn-default btn-xs eb-rev-abrir').attr({type: 'button', 'data-id': c.id, 'data-nome': c.nome, title: 'Corrigir hash ou gerar link novo'})
+                    $acao.append(el('button', 'btn btn-default btn-xs eb-rev-abrir').attr({type: 'button', 'data-id': c.id, 'data-nome': c.nome, title: 'Gerenciar conexão: corrigir hash, revogar ou gerar link novo'})
                         .append(el('i', 'fa fa-wrench')));
                 }
                 $t.append($tr.append($acao));
@@ -657,7 +661,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $('#eb-log-origem, #eb-log-erros').on('change', function () { carregar(true); });
         $('#eb-log-mais button').on('click', function () { carregar(false); });
 
-        /* ---- Corrigir hash ---- */
+        /* ---- Gerenciar conexão (hash, revogação e operação da Caixa) ---- */
         var urlHash = '<?php echo site_url('extrato_bancario') ?>/';
         var contaHash = null;
         var nomeHash = '';
@@ -671,7 +675,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $.ajax({url: urlHash + 'hashes', data: {conta: contaHash}, dataType: 'json'})
                 .done(function (r) {
                     $t.empty();
-                    $('#eb-hash-titulo').text('Corrigir hash: ' + r.conta.nome);
+                    $('#eb-hash-titulo').text('Gerenciar conexão: ' + r.conta.nome);
                     $('#eb-hash-sub').text(r.conta.situacao + (r.conta.mensagem ? ' · ' + r.conta.mensagem : ''));
                     $('#eb-caixa').toggle(!!r.conta.caixa);
                     if (!r.tabela) { alertaHash('warning', 'A tabela de hashes ainda não foi criada neste servidor (sql/2026-12-15_open_finance_hashes.sql): a correção funciona, mas a lista fica vazia.'); }
@@ -742,7 +746,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#eb-caixa-operacao').val('');
             $('#eb-caixa-link').empty();
             $('#eb-revogar-link').empty();
-            $('#eb-hash-titulo').text('Corrigir hash: ' + nomeConta());
+            $('#eb-hash-titulo').text('Gerenciar conexão: ' + nomeConta());
             $('#eb-hash-sub').text('');
             $('#eb-hash-modal').modal('show');
             carregarHashes();

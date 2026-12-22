@@ -18,6 +18,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * - GET /statement/billing/openfinance: situação de cada conta. O GET /account não documenta a situação; o relatório
  *   de bilhetagem do mês (só deste pagador) traz active_statement_openfinance por accountHash (extrato Open Finance
  *   ativo na conta, o mesmo critério da cobrança da TecnoSpeed). Conta que não aparece ativa conta como inativa.
+ * O extrato ligado não quer dizer conta conectada (pendente de autorização e revogada também vêm ligadas): com
+ * $com_conexao, um GET /account/{hash} por conta ligada traz a conexão com o banco (statusOpenfinance), e só ATIVO conta.
  */
 class Tecnospeed_open_finance {
 
@@ -50,10 +52,11 @@ class Tecnospeed_open_finance {
      * derruba os demais: ele volta com situacao 'erro' e o motivo.
      *
      * Retorna array('d<documento>' => array(documento, situacao (ativo | inativo | nao_cadastrado | erro), nome,
-     * contas => [array(banco, agencia, conta, ativa)], contas_total, contas_ativas, erro, detalhe)).
-     * Só o pagador ativo traz contas.
+     * contas => [array(hash, banco, agencia, conta, ligada, ativa, estado)], contas_total, contas_ativas, erro, detalhe)).
+     * Só o pagador ativo traz contas. ligada = extrato ligado na TecnoSpeed; ativa = o mesmo, e com $com_conexao também
+     * conectada ao banco.
      */
-    public function consultar($documentos)
+    public function consultar($documentos, $com_conexao = false)
     {
         if (!$this->configurado()) {
             throw new RuntimeException('A integração com a TecnoSpeed não está configurada neste servidor (TECNOSPEED_CNPJSH e TECNOSPEED_TOKENSH; veja application/config/tecnospeed.php).');
@@ -81,7 +84,69 @@ class Tecnospeed_open_finance {
         foreach ($documentos as $i => $d) {
             $resultado['d' . $d] = $this->montar_pagador($d, $respostas[3 * $i], $respostas[3 * $i + 1], $respostas[3 * $i + 2]);
         }
-        return $resultado;
+        return $com_conexao ? $this->conferir_conexoes($resultado) : $resultado;
+    }
+
+    /**
+     * Confere no banco cada conta com o extrato ligado: só a conectada (ATIVO) segue ativa. Hash que a TecnoSpeed não
+     * encontra (404) não conta. Outra falha põe o CNPJ em erro: sem a situação, o total sairia errado.
+     */
+    private function conferir_conexoes($pagadores)
+    {
+        $chamadas = array();
+        $origem = array();
+        foreach ($pagadores as $chave => $p) {
+            foreach ($p['contas'] as $k => $c) {
+                if ($c['ligada']) {
+                    $chamadas[] = array('rota' => '/account/' . rawurlencode($c['hash']), 'pagador' => $p['documento']);
+                    $origem[] = array($chave, $k);
+                }
+            }
+        }
+        foreach ($this->executar($chamadas) as $i => $r) {
+            list($chave, $k) = $origem[$i];
+            if ($r['erro'] !== '' && $r['status'] !== 404) {
+                $this->falha_da_software_house($r);
+                $pagadores[$chave]['situacao'] = 'erro';
+                $pagadores[$chave]['erro'] = 'Conexão das contas: ' . $r['erro'];
+                continue;
+            }
+            $estado = $r['erro'] === '' ? self::estado_da_conta($r['json']) : 'nao_encontrada';
+            $pagadores[$chave]['contas'][$k]['estado'] = $estado;
+            $pagadores[$chave]['contas'][$k]['ativa'] = $estado === 'ativa';
+        }
+        foreach ($pagadores as $chave => $p) {
+            $pagadores[$chave]['contas'] = self::marcar_repetidas($p['contas']);
+            $pagadores[$chave]['contas_ativas'] = count(array_filter($p['contas'], function ($c) { return $c['ativa']; }));
+        }
+        return $pagadores;
+    }
+
+    // Resposta do GET /account/{hash}: ativa, pendente, validacao, revogada, falha ou desligada (extrato desligado)
+    private static function estado_da_conta($json)
+    {
+        $acc = is_array($json) && isset($json['accounts']) ? $json['accounts'] : $json;
+        if (isset($acc[0]) && is_array($acc[0])) {
+            $acc = $acc[0];
+        }
+        if (!is_array($acc)) {
+            return 'pendente';
+        }
+        if (isset($acc['statementActived']) && $acc['statementActived'] === false) {
+            return 'desligada';
+        }
+        $status = '';
+        foreach (array('statusOpenfinance', 'statusOpenFinance') as $campo) {
+            if ($status === '' && isset($acc[$campo])) {
+                $status = strtoupper(trim((string) $acc[$campo]));
+            }
+        }
+        if ($status === '') {
+            // Sem a situação, vale o identificador da conexão (mesma regra de Open_finance_xkey::conexao_ativa)
+            return !empty($acc['openfinanceId']) || !empty($acc['openFinanceId']) ? 'ativa' : 'pendente';
+        }
+        $estados = array('ATIVO' => 'ativa', 'REVOGADO' => 'revogada', 'INATIVO' => 'revogada', 'FALHA' => 'falha', 'PENDENTE_VALIDACAO' => 'validacao');
+        return isset($estados[$status]) ? $estados[$status] : 'pendente';
     }
 
     private function montar_pagador($documento, $r_pagador, $r_contas, $r_bilhetagem)
@@ -159,7 +224,9 @@ class Tecnospeed_open_finance {
                 'banco' => isset($c['bankCode']) ? trim((string) $c['bankCode']) : '',
                 'agencia' => $this->com_digito($c, 'agency', 'agencyDigit'),
                 'conta' => $this->com_digito($c, 'accountNumber', 'accountNumberDigit'),
+                'ligada' => $ativa,
                 'ativa' => $ativa,
+                'estado' => $ativa ? 'ativa' : 'desligada',
             );
             $p['contas_total']++;
             if ($ativa) {
@@ -173,7 +240,8 @@ class Tecnospeed_open_finance {
 
     /**
      * Cadastros da mesma conta bancária (cada POST /account gera outro accountHash): 'grupo' = número igual para a mesma
-     * conta e 'repetida' = há mais de um cadastro ATIVO dela (cada um conta como uma conta em uso).
+     * conta, 'repetida' = há mais de um cadastro ATIVO dela (cada um conta como uma conta em uso) e 'duplicada' = há mais
+     * de um com o extrato ligado, mesmo sem conexão (dá para desligar os que sobram).
      * Mesma conta: mesmo banco e número, dígito igual quando os dois têm, e a agência compara pelo começo (a TecnoSpeed
      * pode devolver a agência com o dígito colado).
      */
@@ -200,15 +268,17 @@ class Tecnospeed_open_finance {
             }
             if ($achado === null) {
                 $achado = count($grupos);
-                $grupos[$achado] = array('banco' => $banco, 'agencia' => $agencia === '' ? '?' : $agencia, 'numero' => $numero === '' ? '?' : $numero, 'digito' => $digito, 'ativas' => 0);
+                $grupos[$achado] = array('banco' => $banco, 'agencia' => $agencia === '' ? '?' : $agencia, 'numero' => $numero === '' ? '?' : $numero, 'digito' => $digito, 'ativas' => 0, 'ligadas' => 0);
             } elseif ($grupos[$achado]['digito'] === '') {
                 $grupos[$achado]['digito'] = $digito;
             }
             $contas[$i]['grupo'] = $achado;
             $grupos[$achado]['ativas'] += $c['ativa'] ? 1 : 0;
+            $grupos[$achado]['ligadas'] += $c['ligada'] ? 1 : 0;
         }
         foreach ($contas as $i => $c) {
             $contas[$i]['repetida'] = $c['ativa'] && $grupos[$c['grupo']]['ativas'] > 1;
+            $contas[$i]['duplicada'] = $c['ligada'] && $grupos[$c['grupo']]['ligadas'] > 1;
         }
         return $contas;
     }

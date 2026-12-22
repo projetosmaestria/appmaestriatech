@@ -304,7 +304,7 @@ class Open_finance extends Admin_Controller {
     {
         $this->load->library('tecnospeed_open_finance');
         $habilitacoes = $this->open_finance_model->habilitacoes_por_documento();
-        $pagadores = $this->tecnospeed_open_finance->consultar($this->open_finance_model->documentos_habilitados($habilitacoes));
+        $pagadores = $this->tecnospeed_open_finance->consultar($this->open_finance_model->documentos_habilitados($habilitacoes), true);
         $linhas = array();
         $erros = array();
         foreach ($this->open_finance_model->montar_comparacao($habilitacoes, $pagadores) as $l) {
