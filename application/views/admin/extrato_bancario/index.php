@@ -103,7 +103,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                             <option value="">Todas as origens</option>
                             <option value="API">API (sistema do cliente pelo token)</option>
                             <option value="TECNOSPEED">TecnoSpeed (chamadas ao provedor)</option>
-                            <option value="ROTINA">Rotina automática</option>
+                            <option value="ROTINA">Rotina automática (mudanças de situação)</option>
+                            <option value="CRON">Execuções da rotina (arquivo do cron)</option>
                             <option value="TELA">MaestriaTech (tela)</option>
                         </select>
                         <input type="search" id="eb-log-busca" class="form-control eb-conta" placeholder="CNPJ/CPF, conta, cliente ou mensagem">
@@ -434,6 +435,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             API: {texto: 'API', classe: 'label-primary'},
             TECNOSPEED: {texto: 'TecnoSpeed', classe: 'label-info'},
             ROTINA: {texto: 'Rotina', classe: 'label-default'},
+            CRON: {texto: 'Execução', classe: 'label-warning'},
             TELA: {texto: 'MaestriaTech', classe: 'bg-purple'}
         };
         var $linhas = $('#eb-log-linhas');
@@ -666,7 +668,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         ['Duração', l.duracao_ms !== null ? l.duracao_ms + ' ms' : '–']
                     ], function (i, it) { $dl.append(el('dt', '', it[0])).append(el('dd', '', it[1])); });
                     $corpo.empty().append($dl);
-                    if (l.detalhe) { $corpo.append(el('h5', '', 'Enviado e recebido')).append(el('pre', 'eb-log-detalhe', l.detalhe)); }
+                    if (l.detalhe) { $corpo.append(el('h5', '', l.origem === 'CRON' ? 'Saída da execução' : 'Enviado e recebido')).append(el('pre', 'eb-log-detalhe', l.detalhe)); }
                 })
                 .fail(function (xhr) {
                     $corpo.empty().append(el('div', 'alert alert-danger', erroDe(xhr, 'Não foi possível abrir o registro')));

@@ -152,6 +152,55 @@ class Open_finance_log {
         return $this->CI->db->get()->row();
     }
 
+    /**
+     * Execuções da rotina gravadas em application/logs/cron_open_finance.log (cron/executar.php), da mais nova para a mais
+     * antiga: id (cronAAAAMMDDHHMMSS), criado_em, sucesso, mensagem e detalhe (saída da execução). A tabela só recebe a
+     * rotina quando a situação muda; aqui aparece cada execução, inclusive a que não teve nada a fazer.
+     * Filtros: data_de, data_ate, so_erros e busca (texto da saída). null = o arquivo não existe ou não pode ser lido.
+     */
+    public function execucoes($f, $arquivo = null)
+    {
+        $arquivo = $arquivo ?: APPPATH . 'logs/cron_open_finance.log';
+        $texto = '';
+        $leu = false;
+        // O .1 é o arquivo anterior, trocado quando passa de 5 MB
+        foreach (array($arquivo . '.1', $arquivo) as $a) {
+            $parte = is_file($a) && is_readable($a) ? @file_get_contents($a) : false;
+            if ($parte !== false) {
+                $texto .= rtrim($parte) . "\n";
+                $leu = true;
+            }
+        }
+        if (!$leu) {
+            return null;
+        }
+        $busca = isset($f['busca']) ? trim((string) $f['busca']) : '';
+        $partes = preg_split('/^== (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) open_finance[ \t]*\r?$/m', $texto, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $lista = array();
+        for ($i = 1; $i + 1 < count($partes); $i += 2) {
+            $em = $partes[$i];
+            $dia = substr($em, 0, 10);
+            if ((!empty($f['data_de']) && $dia < $f['data_de']) || (!empty($f['data_ate']) && $dia > $f['data_ate'])) {
+                continue;
+            }
+            $saida = trim($partes[$i + 1]);
+            $erro = (bool) preg_match('/\): erro:|PHP Error was encountered|Database Error|Fatal error|Parse error|Uncaught/i', $saida);
+            if ((!empty($f['so_erros']) && !$erro) || ($busca !== '' && mb_stripos($saida, $busca, 0, 'UTF-8') === false)) {
+                continue;
+            }
+            // Na lista, sem a data repetida em cada linha
+            $resumo = trim(preg_replace(array('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /m', '/\s*\n\s*/'), array('', ' | '), strip_tags($saida)));
+            $lista[] = (object) array(
+                'id' => 'cron' . preg_replace('/\D/', '', $em),
+                'criado_em' => $em,
+                'sucesso' => $erro ? 'N' : 'S',
+                'mensagem' => $resumo === '' ? 'Nada a fazer nesta execução.' : mb_substr($resumo, 0, 500, 'UTF-8'),
+                'detalhe' => $saida === '' ? '' : mb_strcut($saida, 0, self::DETALHE_MAXIMO, 'UTF-8'),
+            );
+        }
+        return array_reverse($lista);
+    }
+
     public function tabela()
     {
         if (self::$tabela_existe === null) {

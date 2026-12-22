@@ -127,7 +127,8 @@ class Extrato_bancario extends Admin_Controller {
     /**
      * Log do endpoint do Open Finance (API do token, chamadas à TecnoSpeed e rotina; libraries/Open_finance_log.php).
      * Só admin e a equipe da MaestriaTech. Sem id: a lista (filtros data_de, data_ate em AAAA-MM-DD, origem, so_erros, busca,
-     * conta_id; paginação por inicio). Com id: um registro com o que foi enviado e o que voltou.
+     * conta_id; paginação por inicio). Com id: um registro com o que foi enviado e o que voltou. A origem CRON (e o id
+     * cronAAAAMMDDHHMMSS) lê as execuções da rotina no arquivo application/logs/cron_open_finance.log.
      */
     public function logs($id = null)
     {
@@ -136,7 +137,11 @@ class Extrato_bancario extends Admin_Controller {
             return;
         }
         $this->load->library('open_finance_log');
-        if (!$this->open_finance_log->tabela()) {
+        if ($id !== null && preg_match('/^cron\d{14}$/', $id)) {
+            $this->execucao($id);
+            return;
+        }
+        if ($this->input->get('origem') !== 'CRON' && !$this->open_finance_log->tabela()) {
             $this->responder_json(array('erro' => true, 'msg' => 'O log do Open Finance ainda não foi criado neste servidor: aplique o script sql/2026-12-15_open_finance_logs.sql.'), 422);
             return;
         }
@@ -160,7 +165,7 @@ class Extrato_bancario extends Admin_Controller {
         $filtros = array(
             'data_de' => $data($this->input->get('data_de')),
             'data_ate' => $data($this->input->get('data_ate')),
-            'origem' => in_array($this->input->get('origem'), array('API', 'TECNOSPEED', 'ROTINA', 'TELA'), true) ? $this->input->get('origem') : '',
+            'origem' => in_array($this->input->get('origem'), array('API', 'TECNOSPEED', 'ROTINA', 'TELA', 'CRON'), true) ? $this->input->get('origem') : '',
             'so_erros' => $this->input->get('so_erros') === '1',
             'busca' => mb_substr(trim((string) $this->input->get('busca')), 0, 100, 'UTF-8'),
             'conta_id' => (int) $this->input->get('conta_id'),
@@ -172,6 +177,19 @@ class Extrato_bancario extends Admin_Controller {
                 . ($filtros['busca'] !== '' ? ', busca "' . $filtros['busca'] . '"' : '') . ').');
         }
         $linhas = array();
+        if ($filtros['origem'] === 'CRON') {
+            $execucoes = $this->open_finance_log->execucoes($filtros);
+            if ($execucoes === null) {
+                $this->responder_json(array('erro' => true, 'msg' => 'O arquivo application/logs/cron_open_finance.log ainda não existe neste servidor ou não pode ser lido.'), 422);
+                return;
+            }
+            foreach (array_slice($execucoes, $inicio, self::POR_PAGINA_LOGS) as $e) {
+                $linhas[] = $this->execucao_json($e);
+            }
+            $this->responder_json(array('erro' => false, 'logs' => $linhas, 'total' => count($execucoes),
+                'proximo' => $inicio + count($linhas) < count($execucoes) ? $inicio + count($linhas) : null));
+            return;
+        }
         foreach ($this->open_finance_log->listar($filtros, $inicio, self::POR_PAGINA_LOGS) as $l) {
             $linhas[] = $this->log_json($l);
         }
@@ -374,6 +392,39 @@ class Extrato_bancario extends Admin_Controller {
             'usuario' => (string) $l->usuario,
             'ip' => (string) $l->ip,
             'duracao_ms' => $l->duracao_ms !== null ? (int) $l->duracao_ms : null,
+        );
+    }
+
+    // Uma execução da rotina (id cronAAAAMMDDHHMMSS), com a saída completa
+    private function execucao($id)
+    {
+        foreach ((array) $this->open_finance_log->execucoes(array()) as $e) {
+            if ($e->id === $id) {
+                $this->auditar('logs', 'Abriu a execução da rotina do Open Finance de ' . date('d/m/Y H:i:s', strtotime($e->criado_em)) . '.');
+                $this->responder_json(array('erro' => false, 'log' => $this->execucao_json($e) + array('detalhe' => $e->detalhe)));
+                return;
+            }
+        }
+        $this->responder_json(array('erro' => true, 'msg' => 'Execução da rotina não encontrada no arquivo de log.'), 404);
+    }
+
+    private function execucao_json($e)
+    {
+        return array(
+            'id' => $e->id,
+            'data' => date('d/m/Y H:i:s', strtotime($e->criado_em)),
+            'origem' => 'CRON',
+            'acao' => 'Execução da rotina',
+            'sucesso' => $e->sucesso === 'S',
+            'http_status' => null,
+            'unidade' => '',
+            'conta_id' => null,
+            'conta' => '',
+            'documento' => '',
+            'mensagem' => $e->mensagem,
+            'usuario' => '',
+            'ip' => '',
+            'duracao_ms' => null,
         );
     }
 
