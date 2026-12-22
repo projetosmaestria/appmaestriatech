@@ -17,6 +17,8 @@ $nascimento = ($nascimento !== '' && $nascimento !== '0000-00-00' && strtotime($
 $endereco = $valor($pessoa, 'endereco');
 $tem_extras = !empty($user_info->is_aluno) || !empty($user_info->is_aluno_ead) || !empty($user_info->is_tutor_ead);
 $aba_extra_ativa = !empty($user_info->is_aluno) ? 'aplicativo' : (!empty($user_info->is_aluno_ead) ? 'ead' : 'tutoria');
+// Tentativas de acesso com senha errada: só admin, Supervisor e Desenvolvedor (Tentativas_acesso::pode_limpar)
+$ve_tentativas = !empty($pode_limpar_tentativas);
 $tentativas = isset($user_info->tentativas_acesso) ? (array) $user_info->tentativas_acesso : array();
 $cor_grupo = function ($cor) {
     return preg_match('/^#[0-9a-fA-F]{3,6}$/', (string) $cor) ? $cor : '#777777';
@@ -259,12 +261,17 @@ $cor_grupo = function ($cor) {
                                 <dd><?php echo !empty($user_info->last_login) ? date('d/m/Y H:i', (int) $user_info->last_login) : 'Ainda não acessou' ?></dd>
                                 <dt>IP do cadastro</dt>
                                 <dd><?php echo !empty($user_info->ip_address) ? html_escape($user_info->ip_address) : '-' ?></dd>
-                                <?php if ($can_edit) { ?>
+                                <?php if ($ve_tentativas) { ?>
                                     <dt>Tentativas de acesso com erro</dt>
-                                    <dd><?php echo count($tentativas) ?></dd>
+                                    <dd>
+                                        <?php echo count($tentativas) ?>
+                                        <?php if (!empty($minutos_bloqueado)) { ?>
+                                            <span class="label label-danger">Bloqueado por mais <?php echo (int) $minutos_bloqueado ?> min</span>
+                                        <?php } ?>
+                                    </dd>
                                 <?php } ?>
                             </dl>
-                            <?php if ($can_edit && $tentativas) { ?>
+                            <?php if ($ve_tentativas && $tentativas) { ?>
                                 <ul class="perfil-tentativas">
                                     <?php foreach (array_slice(array_reverse($tentativas), 0, 10) as $ta) { ?>
                                         <li><span><?php echo date('d/m/Y H:i:s', (int) $ta->time) ?></span><span class="text-muted"><?php echo html_escape($ta->ip_address) ?></span></li>

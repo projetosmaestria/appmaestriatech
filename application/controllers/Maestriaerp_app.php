@@ -12,7 +12,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * na habilitação.
  *
  * empresas: "Acesso restrito" do MaestriaTech ERP. Com o e-mail e a senha de um
- * usuário da MaestriaTech dos grupos liberados (RESTRITO_*), lista as empresas
+ * usuário da MaestriaTech dos grupos liberados (Tentativas_acesso), lista as empresas
  * habilitadas no produto Maestria. A API usa este endpoint nos dois caminhos do
  * Acesso restrito (com e sem CNPJ).
  *
@@ -38,15 +38,6 @@ class Maestriaerp_app extends CI_Controller {
     const LIMITE_LOGIN = 600;
     const JANELA_SEGUNDOS = 60;
 
-    // Acesso restrito da MaestriaTech: só usuários ativos da Maestria Tech (empresa 1) em pelo
-    // menos um destes grupos da empresa 1 (groups; vínculo em users_groups)
-    const RESTRITO_EMPRESA_ID = 1;
-    const RESTRITO_GRUPOS = array(
-        1, // admin
-        2, // franqueadora_suporte
-        3, // desenvolvedor
-    );
-
     // Produto do sistema (cache da requisição): ver produto_id()
     private $produto_sistema = null;
 
@@ -54,6 +45,7 @@ class Maestriaerp_app extends CI_Controller {
     {
         parent::__construct();
         $this->load->database();
+        $this->load->library('tentativas_acesso');
     }
 
     /**
@@ -148,7 +140,7 @@ class Maestriaerp_app extends CI_Controller {
      * POST maestriaerp_app/empresas  { "email": "...", "password": "..." }
      *
      * "Acesso restrito" do MaestriaTech ERP: confere o e-mail e a senha de um usuário
-     * ativo da Maestria Tech (empresa 1) em um dos grupos RESTRITO_GRUPOS e devolve as
+     * ativo da Maestria Tech (empresa 1) em um dos grupos do acesso restrito e devolve as
      * empresas habilitadas no produto Maestria, com os mesmos critérios do banco().
      * { "login": "success", "empresas": [{ "cnpj": "...", "unidade": "...", "servidor_proprio": false }] }
      */
@@ -177,9 +169,13 @@ class Maestriaerp_app extends CI_Controller {
         // senha errada, sem revelar se o e-mail existe
         $usuario = $this->usuario_restrito($email);
 
-        $this->load->model('ion_auth_model');
-        if (!$usuario || $this->ion_auth_model->hash_password_db((int) $usuario->id, $senha) !== TRUE) {
-            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'E-mail ou senha inválidos, ou usuário sem permissão para o acesso restrito.'), 401);
+        // Quem não é da equipe conta à parte ("restrito:"): bloqueia igual, sem revelar quem é da equipe e sem travar o
+        // login pela conta comum de um cliente que clicou no botão errado
+        $conferencia = $this->conferir_senha_equipe($usuario, $usuario ? $usuario->email : 'restrito:' . $email, $senha);
+        if ($conferencia !== true) {
+            if ($conferencia === false) {
+                $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'E-mail ou senha inválidos, ou usuário sem permissão para o acesso restrito.'), 401);
+            }
             return;
         }
 
@@ -219,7 +215,7 @@ class Maestriaerp_app extends CI_Controller {
      * Login do MaestriaTech ERP e do aplicativo pelo usuário da MaestriaTech: confere o e-mail e
      * a senha de qualquer usuário ativo (cliente ou equipe) e devolve o id dele e os CNPJs das
      * unidades dele habilitados no produto Maestria, com os mesmos critérios do banco().
-     * Usuário da equipe MaestriaTech (RESTRITO_GRUPOS da empresa 1):
+     * Usuário da equipe MaestriaTech (grupos do acesso restrito):
      * { "login": "success", "restrito": true, "usuario": {...}, "empresas": [] } —
      * a API recusa e indica o botão "Acesso restrito".
      */
@@ -240,6 +236,24 @@ class Maestriaerp_app extends CI_Controller {
         $senha = (string) $this->campo_enviado('password');
         if ($email === '' || $senha === '') {
             $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'Informe o e-mail e a senha.'), 401);
+            return;
+        }
+
+        // Equipe MaestriaTech (grupos do acesso restrito, como o empresas()): não entra pela conta comum, e sim pelo botão
+        // "Acesso restrito". O aviso só sai depois da senha conferida, para não revelar quem é da equipe
+        $restrito = $this->usuario_restrito($email);
+        if ($restrito) {
+            $conferencia = $this->conferir_senha_equipe($restrito, $restrito->email, $senha);
+            if ($conferencia === false) {
+                $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'E-mail ou senha inválidos.'), 401);
+            } elseif ($conferencia === true) {
+                $this->responder_json(array(
+                    'login' => 'success',
+                    'restrito' => true,
+                    'usuario' => array('id' => (int) $restrito->id, 'nome' => trim($restrito->first_name . ' ' . $restrito->last_name), 'email' => (string) $restrito->email),
+                    'empresas' => array(),
+                ));
+            }
             return;
         }
 
@@ -264,19 +278,6 @@ class Maestriaerp_app extends CI_Controller {
             return;
         }
         $this->ion_auth_model->clear_login_attempts($email);
-
-        // Equipe MaestriaTech (grupos do acesso restrito, como o empresas()): não entra pela conta comum, e sim pelo botão
-        // "Acesso restrito". Conferido depois da senha, para não revelar quem é da equipe
-        $restrito = $this->usuario_restrito($email);
-        if ($restrito && (int) $restrito->id === (int) $usuario->id) {
-            $this->responder_json(array(
-                'login' => 'success',
-                'restrito' => true,
-                'usuario' => array('id' => (int) $usuario->id, 'nome' => trim($usuario->first_name . ' ' . $usuario->last_name), 'email' => (string) $usuario->email),
-                'empresas' => array(),
-            ));
-            return;
-        }
 
         // Unidades do usuário nas empresas dele, habilitadas no produto Maestria com prefixo e token; a habilitação mais recente
         $linhas = $this->db->query("SELECT u.unidade, u.cnpj
@@ -408,26 +409,52 @@ class Maestriaerp_app extends CI_Controller {
     }
 
     /**
-     * Usuário com acesso restrito pelo e-mail: ativo, vinculado à empresa
-     * RESTRITO_EMPRESA_ID e em pelo menos um dos RESTRITO_GRUPOS dessa empresa.
-     * Não confere a senha (quem chama confere com o hash_password_db).
+     * Usuário com acesso restrito pelo e-mail: ativo e da equipe MaestriaTech (Tentativas_acesso::equipe_restrita).
+     * Não confere a senha (quem chama usa o conferir_senha_equipe).
      */
     private function usuario_restrito($email)
     {
-        $empresa = (int) self::RESTRITO_EMPRESA_ID;
-        $grupos = implode(', ', array_map('intval', self::RESTRITO_GRUPOS));
-
-        return $this->db->query("SELECT u.id
+        $usuarios = $this->db->query("SELECT u.id, u.email, u.first_name, u.last_name
                 FROM users u
                 WHERE u.email = ? AND u.active = 1
-                    AND EXISTS (SELECT 1 FROM empresas_users eu WHERE eu.user_id = u.id AND eu.empresa_id = $empresa)
-                    AND EXISTS (SELECT 1
-                        FROM users_groups ug
-                        JOIN `groups` g ON g.id = ug.group_id
-                        WHERE ug.user_id = u.id AND g.empresa_id = $empresa AND g.id IN ($grupos))
-                ORDER BY u.id DESC
-                LIMIT 1",
-            array($email))->row();
+                ORDER BY u.id DESC",
+            array($email))->result();
+        foreach ($usuarios as $usuario) {
+            if ($this->tentativas_acesso->equipe_restrita($usuario->id)) {
+                return $usuario;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Senha da equipe MaestriaTech com o limite de tentativas por e-mail, de qualquer IP ($login = a chave da contagem).
+     * true: confere (e zera as tentativas); false: errada (tentativa gravada; quem chama responde); null: bloqueado, já
+     * respondido com 429. $usuario nulo conta como senha errada.
+     */
+    private function conferir_senha_equipe($usuario, $login, $senha)
+    {
+        if (!$this->tentativas_acesso->travar($login)) {
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => 'Muitas tentativas. Tente novamente em instantes.'), 429);
+            return null;
+        }
+        $minutos = $this->tentativas_acesso->minutos_bloqueado($login);
+        $confere = false;
+        if ($minutos === 0) {
+            $this->load->model('ion_auth_model');
+            $confere = $usuario && $this->ion_auth_model->hash_password_db((int) $usuario->id, $senha) === TRUE;
+            if ($confere) {
+                $this->tentativas_acesso->limpar($login);
+            } else {
+                $this->tentativas_acesso->registrar($login);
+            }
+        }
+        $this->tentativas_acesso->liberar($login);
+        if ($minutos > 0) {
+            $this->responder_json(array('erro' => true, 'login' => 'failure', 'msg' => Tentativas_acesso::aviso($minutos)), 429);
+            return null;
+        }
+        return $confere;
     }
 
     /**

@@ -950,6 +950,10 @@ class Users extends Admin_Controller {
 		$this->data['can_edit'] = $can_edit;
 		$this->data['is_self'] = $is_self;
 		$this->data['pode_alterar'] = $pode_alterar;
+		// Tentativas de acesso com senha errada: só admin, Supervisor e Desenvolvedor veem e limpam
+		$this->load->library('tentativas_acesso');
+		$pode_limpar_tentativas = $this->tentativas_acesso->pode_limpar($logado_id, $this->session->userdata('empresa_id'), $id);
+		$this->data['pode_limpar_tentativas'] = $pode_limpar_tentativas;
 
         $this->data['user_info'] = $user;
         $this->data['user_info']->groups = $this->ion_auth->get_users_groups($id)->result();
@@ -987,11 +991,11 @@ class Users extends Admin_Controller {
         	};
 
         	if ($acao === 'tentativas_acesso') {
-        		if (!$can_edit) {
-        			$this->session->set_flashdata('message', show_alert_error("Seu usuário não pode limpar tentativas de acesso."));
+        		if (!$pode_limpar_tentativas) {
+        			$this->session->set_flashdata('message', show_alert_error("Somente admin, Supervisor ou Desenvolvedor pode limpar as tentativas de acesso."));
         			redirect($url_perfil, 'refresh');
         		}
-	        	$this->ion_auth->clear_login_attempts($user->email, 0);
+	        	$this->tentativas_acesso->limpar($user->email);
 	        	$auditar("Removida(s) tentativa(s) de acesso(s) do usuário #" . $id . " - " . $user->email);
 	        	$this->session->set_flashdata('message', show_alert_success("Tentativa(s) de acesso removida(s)."));
 				redirect($url_perfil, 'refresh');
@@ -1227,7 +1231,8 @@ class Users extends Admin_Controller {
             $this->data['user_info']->cancelamentos = $this->dashboard_model->get_contratos_ead_cancelados_por_tutor($id);
         }
 
-		$this->data['user_info']->tentativas_acesso = $can_edit ? (array) $this->ion_auth->get_attempts($user->email) : array();
+		$this->data['minutos_bloqueado'] = $pode_limpar_tentativas ? $this->tentativas_acesso->minutos_bloqueado($user->email) : 0;
+		$this->data['user_info']->tentativas_acesso = $pode_limpar_tentativas ? (array) $this->ion_auth->get_attempts($user->email) : array();
 
         /* Load Template */
 		$this->template->admin_render('admin/users/profile', $this->data);
