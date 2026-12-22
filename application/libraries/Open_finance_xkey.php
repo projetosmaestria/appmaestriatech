@@ -34,6 +34,8 @@ class Open_finance_xkey {
     // (60 minutos na tela do Santander) e validade do link sem uso (72 horas, a conta segue REVOGADO até ele ser aberto)
     const MINUTOS_VINCULO = 60;
     const HORAS_LINK = 72;
+    // Conta recém-vinculada que ainda não recebeu lançamento: por quanto tempo a rotina insiste a cada execução
+    const HORAS_PRIMEIRO_EXTRATO = 24;
 
     private $CI;
 
@@ -751,7 +753,8 @@ class Open_finance_xkey {
             return null;
         }
         $liberada = $conta->situacao_banco === 'LIBERADO';
-        if ($liberada && $conta->ultima_sinc && $conta->sinc_situacao === 'O' && strtotime($conta->ultima_sinc) >= self::horario_automatico($agora)) {
+        if ($liberada && $conta->ultima_sinc && $conta->sinc_situacao === 'O' && strtotime($conta->ultima_sinc) >= self::horario_automatico($agora)
+            && !self::primeiro_extrato_pendente($conta, $agora)) {
             return null;
         }
 
@@ -802,6 +805,19 @@ class Open_finance_xkey {
             // ATIVO (ou sem a situação informada, com o openfinanceId): já busca o extrato nesta execução
         }
         return $this->sincronizar($conta, $agora);
+    }
+
+    /**
+     * Primeiro extrato ainda não chegou? O protocolo é assíncrono: logo depois do vínculo a TecnoSpeed responde "Nenhuma
+     * transação foi encontrada" e, sem insistir, a conta só seria lida no próximo horário (até 14 horas). Usa o mesmo
+     * protocolo (6 horas); a conta que segue sem lançamentos volta aos horários normais.
+     */
+    public static function primeiro_extrato_pendente($conta, $agora)
+    {
+        $vinculo = strtotime($conta->alterada_em ?: (string) $conta->criada_em);
+        $protocolo = $conta->protocolo_em ? strtotime($conta->protocolo_em) : false;
+        return !$conta->sincronizado_ate && $vinculo && $agora - $vinculo < self::HORAS_PRIMEIRO_EXTRATO * 3600
+            && $protocolo && $agora - $protocolo < self::HORAS_PROTOCOLO * 3600;
     }
 
     /**
