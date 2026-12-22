@@ -829,10 +829,11 @@ class Open_finance_xkey {
     }
 
     /**
-     * Desliga o extrato de uma conta que não está conectada ao banco (pendente, em validação, com falha ou revogada), para
-     * liberar a vaga. Confere a situação antes: conectada ou em uso no MaestriaTech é recusada. Devolve o texto da conta.
+     * Desliga o extrato das contas escolhidas de um pagador que não estão conectadas ao banco (pendente, em validação, com
+     * falha ou revogada), para liberar a vaga. Confere a situação antes: conectada, já desligada ou em uso no MaestriaTech
+     * é recusada, sem impedir as outras. Devolve array(array(hash, conta, ok, texto)).
      */
-    public function desligar_pendente($documento, $hash)
+    public function desligar_pendentes($documento, $hashes)
     {
         $documento = preg_replace('/\D/', '', (string) $documento);
         $pagadores = $this->ts()->consultar(array($documento), true);
@@ -840,36 +841,55 @@ class Open_finance_xkey {
         if (!$p || $p['erro'] !== '') {
             throw new RuntimeException($p ? $p['erro'] : 'CNPJ não consultado na TecnoSpeed.', 502);
         }
-        $conta = null;
+        $contas = array();
         foreach ($p['contas'] as $c) {
-            if ($hash !== '' && $c['hash'] === $hash) {
-                $conta = $c;
+            $contas['h' . $c['hash']] = $c;
+        }
+        $feitos = array();
+        foreach ($hashes as $hash) {
+            $c = isset($contas['h' . $hash]) ? $contas['h' . $hash] : null;
+            $erro = $this->motivo_nao_desliga($c, $hash);
+            if ($erro === '') {
+                $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($hash), $documento, array('statementActived' => false));
+                $erro = $r['erro'] === '' ? '' : 'A TecnoSpeed não desligou a conta: ' . $r['erro'];
+            }
+            if ($erro === '') {
+                $contas['h' . $hash]['estado'] = 'desligada';
+            }
+            $feitos[] = array('hash' => $hash, 'conta' => $c ? 'Banco ' . $c['banco'] . ' · Ag. ' . $c['agencia'] . ' · C/C ' . $c['conta'] : 'Hash ' . $hash,
+                'ok' => $erro === '', 'texto' => $erro);
+        }
+        // Outro cadastro da mesma conta ainda ligado: a vaga continua ocupada
+        foreach ($feitos as $i => $f) {
+            if (!$f['ok']) {
+                continue;
+            }
+            $feitos[$i]['texto'] = 'Desligada: não ocupa mais vaga.';
+            foreach ($contas as $c) {
+                if ($c['grupo'] === $contas['h' . $f['hash']]['grupo'] && in_array($c['estado'], array('ativa', 'pendente', 'validacao', 'falha'), true)) {
+                    $feitos[$i]['texto'] = 'Desligada. A conta tem outro cadastro ligado, que continua ocupando a vaga.';
+                }
             }
         }
+        return $feitos;
+    }
+
+    private function motivo_nao_desliga($conta, $hash)
+    {
         if (!$conta) {
-            throw new RuntimeException('Conta não encontrada na TecnoSpeed para este CNPJ.', 404);
+            return 'Conta não encontrada na TecnoSpeed para este CNPJ.';
         }
         if ($conta['estado'] === 'ativa') {
-            throw new RuntimeException('Esta conta está conectada ao banco: atualize a tela. Nada foi alterado.', 409);
+            return 'Esta conta está conectada ao banco: atualize a tela.';
         }
         if (!$conta['ligada'] || $conta['estado'] === 'desligada') {
-            throw new RuntimeException('Esta conta já está desligada: atualize a tela.', 409);
+            return 'Esta conta já está desligada: atualize a tela.';
         }
         $aqui = $this->CI->of_contas->por_hash($hash);
         if ($aqui && $aqui->situacao === 'A') {
-            throw new RuntimeException('Esta conta é da API do MaestriaTech: para liberar a vaga, inative-a em Habilitações > Ver Token API.', 409);
+            return 'Esta conta é da API do MaestriaTech: para liberar a vaga, inative-a em Habilitações > Ver Token API.';
         }
-        $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($hash), $documento, array('statementActived' => false));
-        if ($r['erro'] !== '') {
-            throw new RuntimeException('A TecnoSpeed não desligou a conta: ' . $r['erro'], 502);
-        }
-        $texto = 'Banco ' . $conta['banco'] . ' · Ag. ' . $conta['agencia'] . ' · C/C ' . $conta['conta'] . ' desligada';
-        foreach ($p['contas'] as $c) {
-            if ($c['hash'] !== $hash && $c['grupo'] === $conta['grupo'] && in_array($c['estado'], array('ativa', 'pendente', 'validacao', 'falha'), true)) {
-                return $texto . '. A conta tem outro cadastro ligado, que continua ocupando a vaga.';
-            }
-        }
-        return $texto . ': não ocupa mais vaga.';
+        return '';
     }
 
     // GET /account/{hash}: os dados da conta (com accountHash) ou null

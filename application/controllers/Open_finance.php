@@ -10,6 +10,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela) e grava a fotografia.
  * - repetidas e desligar_repetidas: a mesma conta bancária cadastrada mais de uma vez no pagador (cada cadastro ativo conta
  *   como conta em uso). A primeira confere cada cadastro na TecnoSpeed; a segunda desliga o extrato dos que sobram.
+ * - desligar_pendentes: desliga, uma ou várias de cada vez, as contas que não estão conectadas ao banco (liberam a vaga).
  * - historico, detalhe e comparar: só os dados gravados nas apurações (nada da TecnoSpeed nem das habilitações atuais).
  *
  * Integração com a TecnoSpeed em libraries/Tecnospeed_open_finance.php; regras e gravação em models/Open_finance_model.php.
@@ -174,9 +175,7 @@ class Open_finance extends Admin_Controller {
         if ($documento === null) {
             return;
         }
-        $hashes = array_values(array_unique(array_filter(array_map(function ($h) {
-            return is_string($h) ? trim($h) : '';
-        }, (array) $this->input->post('hashes')), 'strlen')));
+        $hashes = $this->hashes_enviados();
         if (!$hashes) {
             $this->responder_json(array('erro' => true, 'msg' => 'Escolha pelo menos um cadastro para desligar.'), 422);
             return;
@@ -210,8 +209,9 @@ class Open_finance extends Admin_Controller {
             }, $feitos), 'strlen'))) : '')), $ok === 0 ? 502 : 200);
     }
 
-    // Desliga uma conta que não está conectada ao banco, para liberar a vaga (POST documento, hash). Mesma permissão das duplicadas.
-    public function desligar_pendente()
+    // Desliga contas que não estão conectadas ao banco, para liberar as vagas (POST documento, hashes[]). Mesma permissão das
+    // duplicadas. A tela chama uma vez por pagador.
+    public function desligar_pendentes()
     {
         if (!$this->exigir_acesso('desligar_repetidas')) {
             return;
@@ -224,25 +224,44 @@ class Open_finance extends Admin_Controller {
         if ($documento === null) {
             return;
         }
-        $hash = $this->input->post('hash');
-        $hash = is_string($hash) ? trim($hash) : '';
+        $hashes = $this->hashes_enviados();
+        if (!$hashes) {
+            $this->responder_json(array('erro' => true, 'msg' => 'Escolha pelo menos uma conta para desligar.'), 422);
+            return;
+        }
         session_write_close();
         @set_time_limit(self::TEMPO_LIMITE_SEG);
         $this->load->library('open_finance_xkey');
         try {
-            $resultado = $this->open_finance_xkey->desligar_pendente($documento, $hash);
+            $feitos = $this->open_finance_xkey->desligar_pendentes($documento, $hashes);
         } catch (RuntimeException $e) {
             $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 502);
             return;
         }
-        try {
-            $this->load->model('auditorias_model');
-            $this->auditorias_model->create('open_finance', 'desligar_pendente', 'Desligou uma conta sem conexão do Open Finance do pagador '
-                . $this->formatar_documento($documento) . ': ' . $resultado . ' (hash ' . $hash . ')');
-        } catch (Exception $e) {
-            log_message('error', 'Open Finance: auditoria não gravada (' . $e->getMessage() . ').');
+        $ok = 0;
+        $textos = array();
+        foreach ($feitos as $f) {
+            $ok += $f['ok'] ? 1 : 0;
+            $textos[] = $f['conta'] . ' (hash ' . $f['hash'] . '): ' . $f['texto'];
         }
-        $this->responder_json(array('erro' => false, 'msg' => $resultado));
+        if ($ok) {
+            try {
+                $this->load->model('auditorias_model');
+                $this->auditorias_model->create('open_finance', 'desligar_pendentes', 'Desligou contas sem conexão do Open Finance do pagador '
+                    . $this->formatar_documento($documento) . ":\n- " . implode("\n- ", $textos));
+            } catch (Exception $e) {
+                log_message('error', 'Open Finance: auditoria não gravada (' . $e->getMessage() . ').');
+            }
+        }
+        $this->responder_json(array('erro' => $ok < count($feitos), 'desligados' => $ok, 'itens' => $feitos));
+    }
+
+    // hashes[] do POST, sem vazios nem repetidos
+    private function hashes_enviados()
+    {
+        return array_values(array_unique(array_filter(array_map(function ($h) {
+            return is_string($h) ? trim($h) : '';
+        }, (array) $this->input->post('hashes')), 'strlen')));
     }
 
     public function historico()

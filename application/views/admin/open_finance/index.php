@@ -49,6 +49,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <?php if ($pode_apurar) { ?>
                         <button type="button" class="btn btn-primary" id="of-apurar" title="Consulta a TecnoSpeed e as habilitações de novo e grava uma fotografia no histórico"><i class="fa fa-camera"></i> APURADOR</button>
                     <?php } ?>
+                    <?php if ($pode_desligar) { ?>
+                        <button type="button" class="btn btn-default" id="of-lote" disabled title="Ver todas as contas sem conexão com o banco e desligar várias de uma vez"><i class="fa fa-power-off"></i> Desligar várias<span></span></button>
+                    <?php } ?>
                     <span class="of-consultado" id="of-consultado"></span>
                 </div>
                 <div id="of-alerta"></div>
@@ -71,7 +74,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 </div>
                 <div class="box-footer of-legenda">
                     <strong>Pode ativar</strong>: quantas contas o cliente pode ter, somando as habilitações vigentes do SAX - OpenFinance com o módulo liberado.
-                    <strong>Contas ativas</strong>: contas conectadas ao banco e com o extrato ligado na TecnoSpeed (clique no número para ver todas).
+                    <strong>Contas ativas</strong>: contas conectadas ao banco e com o extrato ligado na TecnoSpeed (clique no número para ver as contas do cliente; as já desligadas não aparecem).
                     <strong>Pendentes</strong>: aguardando autorização, em validação ou com falha; não estão ativas, mas ocupam vaga até autorizar, revogar ou desligar.
                     Revogadas e desligadas não ocupam vaga.
                     <strong>Duplicadas</strong>: a mesma conta bancária cadastrada mais de uma vez; cada cadastro ativo conta como uma conta.
@@ -193,6 +196,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .of-chip { display: inline-block; margin: 2px 6px 2px 0; padding: 3px 9px; border-radius: 10px; font-size: 12px; white-space: nowrap; border: 1px solid #b7e3c8; background: #e8f6ee; color: #1d6b40; }
     .of-desligar-conta { border: 0; background: none; padding: 0 0 0 4px; color: #dd4b39; font-weight: 600; }
     .of-desligar-conta:hover { text-decoration: underline; }
+    .of-contas .of-repetidas, .of-contas .of-lote-pagador { margin-right: 4px; }
+    .of-tabela > tbody > tr.of-lote-grupo > td { background: #f4f6f8; }
+    .of-lote-grupo.is-oculta, .of-lote-conta.is-oculta { display: none; }
     .of-chip.is-inativa { background: #f0f1f3; border-color: #d2d6de; color: #777; }
     .of-chip.is-aviso { background: #fff4e0; border-color: #f5cf8e; color: #8a5a00; }
     .of-contas > td { padding-top: 0 !important; background: #fbfcfd; }
@@ -275,21 +281,21 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
         function linhaContas(l) {
             var $td = el('td').attr('colspan', 6);
+            // As desligadas não aparecem (não contam nem ocupam vaga)
+            var ligadas = $.grep(l.contas || [], function (c) { return c.estado !== 'desligada'; });
             if (!l.contas || !l.contas.length) {
                 $td.append(el('span', 'of-sub', 'Nenhuma conta cadastrada para este pagador na TecnoSpeed.'));
+            } else if (!ligadas.length) {
+                $td.append(el('span', 'of-sub', 'Nenhuma conta ligada neste pagador.'));
             } else {
                 // As da mesma conta bancária ficam juntas (grupo só vem na consulta atual)
-                var contas = l.contas.slice().sort(function (a, b) { return (a.grupo || 0) - (b.grupo || 0) || (b.ativa ? 1 : 0) - (a.ativa ? 1 : 0); });
+                var contas = ligadas.sort(function (a, b) { return (a.grupo || 0) - (b.grupo || 0) || (b.ativa ? 1 : 0) - (a.ativa ? 1 : 0); });
                 $.each(contas, function (i, c) {
-                    var partes = [];
-                    if (c.banco) { partes.push('Banco ' + c.banco); }
-                    if (c.agencia) { partes.push('Ag. ' + c.agencia); }
-                    if (c.conta) { partes.push('C/C ' + c.conta); }
                     var $chip = el('span', 'of-chip' + (!c.ativa ? ' is-inativa' : (c.repetida ? ' is-aviso' : '')));
                     $chip.append(el('i', 'fa ' + (c.ativa ? 'fa-check-circle' : 'fa-ban')));
-                    $chip.append(document.createTextNode(' ' + (partes.join(' · ') || 'Conta') + ' · ' + (estadosConta[c.estado] || (c.ativa ? 'ativa' : 'inativa')) + (c.duplicada ? ' · duplicada' : '')));
-                    if (podeDesligar && c.hash && c.ligada && !c.ativa) {
-                        $chip.append(' ').append(el('button', 'of-desligar-conta', 'Desligar').attr({type: 'button', 'data-hash': c.hash, 'data-conta': partes.join(' · '),
+                    $chip.append(document.createTextNode(' ' + textoConta(c) + ' · ' + (estadosConta[c.estado] || (c.ativa ? 'ativa' : 'inativa')) + (c.duplicada ? ' · duplicada' : '')));
+                    if (desligavel(c)) {
+                        $chip.append(' ').append(el('button', 'of-desligar-conta', 'Desligar').attr({type: 'button', 'data-hash': c.hash, 'data-conta': textoConta(c),
                             title: 'Desligar a conta para liberar a vaga'}));
                     }
                     $td.append($chip);
@@ -298,6 +304,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             // Duplicadas que não contam como ativas (sem conexão): sem aviso na linha, mas ainda dá para desligar
             if (!l.contas_repetidas && $.grep(l.contas || [], function (c) { return c.duplicada; }).length) {
                 $td.append(el('button', 'btn btn-default btn-xs of-repetidas', ' Ver duplicadas').attr('type', 'button').prepend(el('i', 'fa fa-clone')));
+            }
+            if (desligaveis(l).length > 1) {
+                $td.append(el('button', 'btn btn-default btn-xs of-lote-pagador', ' Desligar várias').attr('type', 'button').prepend(el('i', 'fa fa-power-off')));
             }
             return el('tr', 'of-contas').data('item', l).hide().append($td);
         }
@@ -422,18 +431,162 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 .then(function (r) { if (r.isConfirmed) { acao(); } });
         }
 
-        // Conta sem conexão com o banco (pendente, em validação, com falha ou revogada): desliga para liberar a vaga
+        /* ---------------- desligar contas sem conexão (pendente, em validação, com falha ou revogada) ---------------- */
+
+        function textoConta(c) {
+            var partes = [];
+            if (c.banco) { partes.push('Banco ' + c.banco); }
+            if (c.agencia) { partes.push('Ag. ' + c.agencia); }
+            if (c.conta) { partes.push('C/C ' + c.conta); }
+            return partes.join(' · ') || 'Conta';
+        }
+        function desligavel(c) { return podeDesligar && !!c.hash && c.ligada && !c.ativa && c.estado !== 'desligada'; }
+        function desligaveis(l) { return $.grep(l.contas || [], desligavel); }
+        function desligarContas(documento, hashes) {
+            return $.ajax({url: urlBase + 'desligar_pendentes', type: 'POST', data: {documento: documento, hashes: hashes}, dataType: 'json', timeout: 200000});
+        }
+        var avisoPendente = ' Se o titular ainda estiver autorizando no banco, ele terá de recomeçar pelo sistema.';
+
         $(document).on('click', '.of-desligar-conta', function () {
             var $botao = $(this);
             var l = $botao.closest('tr').data('item');
-            confirmar('Desligar esta conta?', (l.pagador || l.unidade) + ' · ' + $botao.attr('data-conta')
-                + ': a conta deixa de ocupar vaga. Se o titular ainda estiver autorizando no banco, ele terá de recomeçar pelo sistema.', function () {
+            confirmar('Desligar esta conta?', (l.pagador || l.unidade) + ' · ' + $botao.attr('data-conta') + ': a conta deixa de ocupar vaga.' + avisoPendente, function () {
                 $botao.prop('disabled', true);
-                $.ajax({url: urlBase + 'desligar_pendente', type: 'POST', data: {documento: l.documento, hash: $botao.attr('data-hash')}, dataType: 'json', timeout: 200000})
-                    .done(function (d) { consultar(); alerta($('#of-alerta'), 'success', d.msg); })
+                desligarContas(l.documento, [$botao.attr('data-hash')])
+                    .done(function (d) {
+                        var i = d.itens[0];
+                        if (i.ok) { consultar(); } else { $botao.prop('disabled', false); }
+                        alerta($('#of-alerta'), i.ok ? 'success' : 'danger', i.conta + ': ' + i.texto);
+                    })
                     .fail(function (xhr) { $botao.prop('disabled', false); alerta($('#of-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível desligar a conta')); });
             });
         });
+
+        // Em lote: todos os pagadores (botão da barra) ou só um (botão na lista de contas dele)
+        $('#of-lote').on('click', function () { abrirLote(linhasAtuais, 'Todos os clientes da última consulta'); });
+        $(document).on('click', '.of-lote-pagador', function () {
+            var l = $(this).closest('tr').data('item');
+            abrirLote([l], (l.pagador || l.unidade) + ' · ' + formatarDocumento(l.documento));
+        });
+
+        function atualizarBotaoLote() {
+            var n = 0;
+            $.each(linhasAtuais, function (i, l) { n += desligaveis(l).length; });
+            $('#of-lote').prop('disabled', !n).find('span').text(n ? ' (' + n + ')' : '');
+        }
+
+        function abrirLote(linhas, subtitulo) {
+            var $corpo = $('#of-modal-corpo').empty();
+            $('#of-modal-titulo').text('Desligar várias contas');
+            $('#of-modal-subtitulo').text(subtitulo);
+            $corpo.append(el('p', 'of-sub', 'Contas que não estão conectadas ao banco: aguardando autorização, em validação, com falha ou revogadas. '
+                + 'As conectadas não aparecem aqui. Depois de desligada, a conta sai da lista do cliente e não ocupa mais vaga.'));
+            var porEstado = {};
+            var $tbody = el('tbody');
+            $.each(linhas, function (g, l) {
+                var contas = desligaveis(l);
+                if (!contas.length) { return; }
+                $tbody.append(el('tr', 'of-lote-grupo').attr('data-grupo', g)
+                    .append(el('td', 'text-center').append(el('input', 'of-lote-todas').attr({type: 'checkbox', title: 'Marcar todas deste cliente'})))
+                    .append(el('td').attr('colspan', 2).append(el('span', 'of-nome', l.pagador || l.unidade))
+                        .append(el('span', 'of-sub', ' · ' + formatarDocumento(l.documento) + ' · pode ativar ' + l.habilitacoes_ativas + ' · ' + l.contas_ativas + (l.contas_ativas === 1 ? ' ativa' : ' ativas')))));
+                $.each(contas, function (i, c) {
+                    porEstado[c.estado] = (porEstado[c.estado] || 0) + 1;
+                    $tbody.append(el('tr', 'of-lote-conta').attr({'data-grupo': g, 'data-estado': c.estado})
+                        .append(el('td', 'text-center').append(el('input', 'of-lote-marca').attr({type: 'checkbox', title: 'Desligar esta conta'}).val(c.hash)))
+                        .append(el('td', '', textoConta(c) + (c.duplicada ? ' · duplicada' : '')))
+                        .append(el('td', '', estadosConta[c.estado] || c.estado)));
+                });
+            });
+            if (!$tbody.children().length) {
+                $corpo.append(el('div', 'alert alert-success', 'Nenhuma conta para desligar.'));
+                $('#of-modal').modal('show');
+                return;
+            }
+            var $estado = el('select', 'form-control of-filtro').attr('aria-label', 'Situação da conta').append(el('option', '', 'Todas as situações').val(''));
+            $.each(porEstado, function (codigo, n) { $estado.append(el('option', '', (estadosConta[codigo] || codigo) + ' (' + n + ')').val(codigo)); });
+            var $botao = el('button', 'btn btn-danger').attr({type: 'button', id: 'of-lote-desligar'});
+            $corpo.append(el('div', 'of-toolbar').css('margin-bottom', '10px').append($estado).append($botao));
+            var $tudo = el('input').attr({type: 'checkbox', id: 'of-lote-tudo', title: 'Marcar todas as contas da lista'});
+            $corpo.append(el('div', 'table-responsive').append(el('table', 'table of-tabela').append(el('thead').append(el('tr')
+                .append(el('th', 'text-center').css('width', '50px').append($tudo)).append(el('th', '', 'Conta')).append(el('th', '', 'Situação').css('width', '220px')))).append($tbody)));
+
+            // A situação filtrada esconde e desmarca as outras: só é desligado o que está na tela
+            function contas(grupo) {
+                return $tbody.children('.of-lote-conta:not(.is-oculta)' + (grupo === undefined ? '' : '[data-grupo="' + grupo + '"]')).find('.of-lote-marca');
+            }
+            function refletir($caixa, $itens) {
+                var n = $itens.filter(':checked').length;
+                $caixa.prop('checked', n > 0 && n === $itens.length).prop('indeterminate', n > 0 && n < $itens.length);
+                return n;
+            }
+            function atualizar() {
+                $tbody.children('.of-lote-grupo').each(function () { refletir($(this).find('.of-lote-todas'), contas($(this).attr('data-grupo'))); });
+                var n = refletir($tudo, contas());
+                $botao.text(n ? 'Desligar ' + n + (n === 1 ? ' conta' : ' contas') : 'Nenhuma conta marcada').prop('disabled', !n);
+            }
+            $estado.on('change', function () {
+                var estado = $estado.val();
+                $tbody.children('.of-lote-conta').each(function () {
+                    var fora = estado !== '' && $(this).attr('data-estado') !== estado;
+                    $(this).toggleClass('is-oculta', fora);
+                    if (fora) { $(this).find('input').prop('checked', false); }
+                });
+                $tbody.children('.of-lote-grupo').each(function () { $(this).toggleClass('is-oculta', !contas($(this).attr('data-grupo')).length); });
+                atualizar();
+            });
+            $tudo.on('change', function () { contas().prop('checked', this.checked); atualizar(); });
+            $tbody.on('change', '.of-lote-todas', function () { contas($(this).closest('tr').attr('data-grupo')).prop('checked', this.checked); atualizar(); });
+            $tbody.on('change', '.of-lote-marca', atualizar);
+            atualizar();
+
+            $botao.on('click', function () {
+                var pedidos = [];
+                var total = 0;
+                $tbody.children('.of-lote-grupo').each(function () {
+                    var g = $(this).attr('data-grupo');
+                    var hashes = contas(g).filter(':checked').map(function () { return this.value; }).get();
+                    if (hashes.length) { pedidos.push({linha: linhas[g], hashes: hashes}); total += hashes.length; }
+                });
+                confirmar(total === 1 ? 'Desligar 1 conta?' : 'Desligar ' + total + ' contas?',
+                    (pedidos.length === 1 ? 'De 1 cliente. ' : 'De ' + pedidos.length + ' clientes. ') + 'As contas marcadas deixam de ocupar vaga.' + avisoPendente,
+                    function () { desligarLote($corpo, pedidos, total); });
+            });
+            $('#of-modal').modal('show');
+        }
+
+        // Um pedido por cliente, um depois do outro; a falha de um não interrompe os demais
+        function desligarLote($corpo, pedidos, total) {
+            var feitas = 0;
+            var falhas = [];
+            var $andamento = el('div', 'of-vazio').append(el('i', 'fa fa-spinner fa-spin')).append(el('span'));
+            $corpo.empty().append($andamento);
+            $('#of-modal [data-dismiss=modal]').prop('disabled', true);
+            function proximo(i) {
+                if (i >= pedidos.length) { terminar(); return; }
+                var l = pedidos[i].linha;
+                var nome = l.pagador || l.unidade;
+                $andamento.find('span').text(' Desligando: cliente ' + (i + 1) + ' de ' + pedidos.length + ' (' + nome + ')...');
+                desligarContas(l.documento, pedidos[i].hashes)
+                    .done(function (d) {
+                        feitas += d.desligados;
+                        $.each(d.itens, function (k, item) { if (!item.ok) { falhas.push(nome + ' · ' + item.conta + ': ' + item.texto); } });
+                    })
+                    .fail(function (xhr) { falhas.push(nome + ' (' + pedidos[i].hashes.length + ' conta(s)): ' + mensagemErro(xhr, 'Não foi possível desligar')); })
+                    .always(function () { proximo(i + 1); });
+            }
+            function terminar() {
+                $('#of-modal [data-dismiss=modal]').prop('disabled', false);
+                $corpo.empty().append(el('div', 'alert alert-' + (falhas.length ? 'warning' : 'success'), feitas + ' de ' + total + (total === 1 ? ' conta desligada.' : ' contas desligadas.')));
+                if (falhas.length) {
+                    var $lista = el('ul');
+                    $.each(falhas, function (k, f) { $lista.append(el('li', '', f)); });
+                    $corpo.append(el('p', 'of-nome', 'Não desligadas:')).append($lista);
+                }
+                consultar();
+            }
+            proximo(0);
+        }
 
         function abrirRepetidas(l) {
             $('#of-modal-titulo').text('Contas duplicadas: ' + (l.pagador || l.unidade));
@@ -551,6 +704,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
         function mostrarComparacao(dados) {
             linhasAtuais = dados.linhas || [];
+            atualizarBotaoLote();
             mostrarErros(dados.erros || []);
             mostrarResumo(dados.resumo);
             $('#of-consultado').text('Consultado em ' + dados.consultado_em);
@@ -567,6 +721,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             var $botao = $('#of-atualizar').prop('disabled', true);
             alerta($('#of-alerta'));
             linhasAtuais = [];
+            atualizarBotaoLote();
             mostrarErros([], 'Consultando a TecnoSpeed...');
             $linhas.empty().append(el('tr').append(el('td', 'of-vazio').attr('colspan', 6)
                 .append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' Consultando a TecnoSpeed e as habilitações...'))));
