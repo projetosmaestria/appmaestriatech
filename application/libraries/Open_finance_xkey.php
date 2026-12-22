@@ -28,6 +28,8 @@ class Open_finance_xkey {
     const TRAVA_ROTINA = 'maestriatech_open_finance_rotina';
     // situacao_banco da conta revogada pelo cliente na API (inativa, vaga liberada; ver revogar/reativar_revogada)
     const REVOGADA_CLIENTE = 'REVOGADA_CLIENTE';
+    // A TecnoSpeed não concluiu a conexão (openFinanceErrorMessage): só revogar e dar o consentimento de novo resolve
+    const FALHA_CONEXAO = 'FALHA_CONEXAO';
 
     private $CI;
 
@@ -734,8 +736,10 @@ class Open_finance_xkey {
             return null;
         }
 
-        // Consentimento: sem o openfinanceId o banco ainda não autorizou (uma consulta por vez, a cada 30 minutos)
-        if (!$conta->openfinance_id) {
+        // Conta ainda não liberada: a situação real da conexão vem na conta da TecnoSpeed (uma consulta por vez, a cada
+        // 30 minutos). PENDENTE_VALIDACAO com openFinanceErrorMessage é falha (a conexão na Pluggy não concluiu ou a
+        // conta autorizada é outra), não espera do banco: só revogar e vincular de novo resolve (22/12/2026).
+        if (!$liberada) {
             $r = $this->ts()->requisitar('GET', '/account/' . rawurlencode($conta->account_hash), $conta->cnpj_pagador);
             if ($r['erro'] !== '') {
                 return $this->falha($conta, $r, $agora);
@@ -744,17 +748,45 @@ class Open_finance_xkey {
             if (isset($acc[0]) && is_array($acc[0])) {
                 $acc = $acc[0];
             }
-            $id = is_array($acc) ? (isset($acc['openfinanceId']) ? $acc['openfinanceId'] : (isset($acc['openFinanceId']) ? $acc['openFinanceId'] : '')) : '';
-            if ((string) $id === '') {
+            $acc = is_array($acc) ? $acc : array();
+            $id = $this->id_da_conta($acc);
+            $status = strtoupper(trim((string) (isset($acc['statusOpenfinance']) ? $acc['statusOpenfinance'] : (isset($acc['statusOpenFinance']) ? $acc['statusOpenFinance'] : ''))));
+            $motivo = self::motivo_da_falha($acc);
+            if ($id !== '' && $id !== (string) $conta->openfinance_id) {
+                $this->CI->of_contas->alterar($conta->id, array('openfinance_id' => $id));
+                $conta->openfinance_id = $id;
+            }
+            if ($status !== 'ATIVO' && $motivo !== '') {
+                $this->marcar($conta, array('sinc_situacao' => 'E', 'situacao_banco' => self::FALHA_CONEXAO, 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
+                    'sinc_mensagem' => mb_substr('Falha na conexão: ' . $motivo, 0, 255, 'UTF-8')));
+                return 'falha na conexão (TecnoSpeed: ' . ($status !== '' ? $status . ': ' : '') . $motivo . ')';
+            }
+            if ($id === '') {
                 $this->marcar($conta, array('sinc_situacao' => 'P', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO',
                     'sinc_mensagem' => 'Aguardando o titular dar o consentimento no banco pelo link do conector.', 'ultima_sinc' => date('Y-m-d H:i:s', $agora)));
                 $situacao = $this->situacao_na_tecnospeed($acc);
                 return 'aguardando o consentimento' . ($situacao !== '' ? ' (TecnoSpeed: ' . $situacao . ')' : '');
             }
-            $this->CI->of_contas->alterar($conta->id, array('openfinance_id' => (string) $id));
-            $conta->openfinance_id = (string) $id;
+            if ($status !== '' && $status !== 'ATIVO') {
+                // Situação sem motivo de falha (ex.: PENDENTE_VALIDACAO logo depois do consentimento): espera, sem pedir extrato
+                $this->marcar($conta, array('sinc_situacao' => 'P', 'situacao_banco' => mb_substr($status, 0, 40, 'UTF-8'), 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
+                    'sinc_mensagem' => 'O banco ainda não liberou o Open Finance desta conta (situação: ' . $this->rotulo_situacao($status) . ').'));
+                return 'banco: ' . $status;
+            }
+            // ATIVO (ou sem a situação informada, com o openfinanceId): já busca o extrato nesta execução
         }
         return $this->sincronizar($conta, $agora);
+    }
+
+    /** Motivo da falha da conexão que a TecnoSpeed devolve na conta (openFinanceErrorMessage), '' sem falha. */
+    public static function motivo_da_falha($acc)
+    {
+        foreach (array('openFinanceErrorMessage', 'openfinanceErrorMessage') as $campo) {
+            if (is_array($acc) && isset($acc[$campo]) && is_scalar($acc[$campo]) && trim((string) $acc[$campo]) !== '') {
+                return trim((string) $acc[$campo]);
+            }
+        }
+        return '';
     }
 
     /** Campos de situação/motivo que a TecnoSpeed devolve na conta (statusOpenFinance, openfinanceLinkUnavailableReason...). */
@@ -1031,7 +1063,8 @@ class Open_finance_xkey {
 
     public function rotulo_situacao($s)
     {
-        $rotulos = array('AGUARDANDO_CONSENTIMENTO' => 'aguardando o consentimento no banco', 'PENDENTE_VALIDACAO' => 'pendente de validação pelo banco', 'LIBERADO' => 'liberado', self::REVOGADA_CLIENTE => 'revogada pelo cliente (vaga liberada)');
+        $rotulos = array('AGUARDANDO_CONSENTIMENTO' => 'aguardando o consentimento no banco', 'PENDENTE_VALIDACAO' => 'pendente de validação pelo banco', 'LIBERADO' => 'liberado', self::REVOGADA_CLIENTE => 'revogada pelo cliente (vaga liberada)',
+            self::FALHA_CONEXAO => 'falha na conexão: vincule de novo pelo link novo');
         return isset($rotulos[$s]) ? $rotulos[$s] : strtolower(str_replace('_', ' ', (string) $s));
     }
 

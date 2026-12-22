@@ -127,6 +127,32 @@ class Open_finance_api extends CI_Controller {
             $this->erro(409, 'Esta conta está inativa no MaestriaTech: peça à MaestriaTech para reativá-la.', array('conta' => $this->conta_json($conta)));
             return;
         }
+        // Conexão que falhou na TecnoSpeed (a rotina leu o openFinanceErrorMessage): cadastrar de novo revoga a conexão
+        // quebrada no mesmo hash (a vaga continua ocupada) e devolve o link novo para o titular autorizar de novo
+        if ($conta->situacao_banco === Open_finance_xkey::FALHA_CONEXAO) {
+            if ($this->revogada_ha_pouco($conta)) {
+                return;
+            }
+            $motivo_anterior = $this->motivo_falha($conta);
+            @set_time_limit(180);
+            try {
+                $r = $this->open_finance_xkey->revogar($conta, null, false);
+            } catch (RuntimeException $e) {
+                $this->erro($e->getCode() >= 400 ? $e->getCode() : 502, $e->getMessage(), array('conta' => $this->conta_json($conta)));
+                return;
+            }
+            $conta = $this->of_contas->por_id($conta->id);
+            $this->responder(array(
+                'situacao' => 'aguardando_consentimento',
+                'mensagem' => 'A conexão anterior desta conta falhou na TecnoSpeed e foi revogada. ' . ($r['link'] !== ''
+                    ? 'O titular precisa abrir o link novo e autorizar no banco esta mesma conta (banco, agência e conta cadastrados).'
+                    : 'A TecnoSpeed não devolveu o link novo: tente de novo em alguns minutos.'),
+                'motivo_falha_anterior' => $motivo_anterior,
+                'link_conector' => (string) $conta->link_conector,
+                'conta' => $this->conta_json($conta),
+            ));
+            return;
+        }
         if ($conta->situacao_banco !== 'LIBERADO') {
             $this->responder(array(
                 'situacao' => 'aguardando_banco',
@@ -186,7 +212,8 @@ class Open_finance_api extends CI_Controller {
             return;
         }
         $this->responder(array(
-            'situacao' => $conta->situacao !== 'A' ? 'inativa' : ($conta->situacao_banco === 'LIBERADO' ? 'liberada' : 'aguardando_banco'),
+            'situacao' => $conta->situacao !== 'A' ? 'inativa' : ($conta->situacao_banco === 'LIBERADO' ? 'liberada'
+                : ($conta->situacao_banco === Open_finance_xkey::FALHA_CONEXAO ? 'falha_conexao' : 'aguardando_banco')),
             'conta' => $this->conta_json($conta),
             'periodo' => array('inicio' => $periodo[0], 'fim' => $periodo[1]),
             'extrato' => $this->extrato_json($conta->id, $periodo),
@@ -227,16 +254,8 @@ class Open_finance_api extends CI_Controller {
             $this->erro(409, 'Esta conta está inativa no MaestriaTech: peça à MaestriaTech para reativá-la.', array('conta' => $this->conta_json($conta)));
             return;
         }
-        // Proteção contra repetição (cada revogação é uma chamada à TecnoSpeed)
-        $this->load->library('open_finance_log');
-        if ($this->open_finance_log->tabela()) {
-            $ultima = $this->db->select('criado_em')->where(array('conta_id' => (int) $conta->id, 'acao' => 'Conexão revogada'))
-                ->order_by('id', 'DESC')->limit(1)->get(Open_finance_log::TABELA)->row();
-            if ($ultima && strtotime($ultima->criado_em) > time() - self::MINUTOS_ENTRE_REVOGACOES * 60) {
-                $this->erro(429, 'Esta conta foi revogada há menos de ' . self::MINUTOS_ENTRE_REVOGACOES . ' minutos: use o link devolvido naquela chamada (está em link_conector em contas).',
-                    array('conta' => $this->conta_json($conta)));
-                return;
-            }
+        if ($this->revogada_ha_pouco($conta)) {
+            return;
         }
         @set_time_limit(180);
         try {
@@ -366,8 +385,35 @@ class Open_finance_api extends CI_Controller {
         return null;
     }
 
+    /** Proteção contra repetição (cada revogação é uma chamada à TecnoSpeed): responde 429 e devolve true se for cedo. */
+    private function revogada_ha_pouco($conta)
+    {
+        $this->load->library('open_finance_log');
+        if (!$this->open_finance_log->tabela()) {
+            return false;
+        }
+        $ultima = $this->db->select('criado_em')->where(array('conta_id' => (int) $conta->id, 'acao' => 'Conexão revogada'))
+            ->order_by('id', 'DESC')->limit(1)->get(Open_finance_log::TABELA)->row();
+        if ($ultima && strtotime($ultima->criado_em) > time() - self::MINUTOS_ENTRE_REVOGACOES * 60) {
+            $this->erro(429, 'Esta conta foi revogada há menos de ' . self::MINUTOS_ENTRE_REVOGACOES . ' minutos: use o link devolvido naquela chamada (está em link_conector em contas).',
+                array('conta' => $this->conta_json($conta)));
+            return true;
+        }
+        return false;
+    }
+
+    /** Motivo da falha da conexão gravado pela rotina ('' se a conta não está com falha). */
+    private function motivo_falha($c)
+    {
+        if ($c->situacao_banco !== Open_finance_xkey::FALHA_CONEXAO) {
+            return '';
+        }
+        return trim(preg_replace('/^Falha na conexão:\s*/u', '', (string) $c->sinc_mensagem));
+    }
+
     private function conta_json($c)
     {
+        $falha = $c->situacao === 'A' && $c->situacao_banco === Open_finance_xkey::FALHA_CONEXAO;
         return array(
             'id' => (int) $c->id,
             'apelido' => (string) $c->apelido,
@@ -379,7 +425,11 @@ class Open_finance_api extends CI_Controller {
             'liberada' => $c->situacao === 'A' && $c->situacao_banco === 'LIBERADO',
             'situacao_banco' => (string) $c->situacao_banco,
             'situacao_banco_descricao' => $this->open_finance_xkey->rotulo_situacao($c->situacao_banco),
-            'link_conector' => $c->situacao === 'A' && $c->situacao_banco !== 'LIBERADO' ? (string) $c->link_conector : '',
+            // Com a conexão em falha o link antigo não serve mais: cadastrar a conta de novo (POST conta) gera o novo
+            'link_conector' => $c->situacao === 'A' && $c->situacao_banco !== 'LIBERADO' && !$falha ? (string) $c->link_conector : '',
+            'falha_conexao' => $falha,
+            'motivo_falha' => $falha ? $this->motivo_falha($c) : '',
+            'acao_necessaria' => $falha ? 'Cadastre a conta de novo (POST api/open_finance/conta com os mesmos dados) para receber o link novo e peça ao titular para autorizar no banco esta mesma conta.' : '',
             'consentimento_ate' => $c->consentimento_ate,
             'saldo' => $c->saldo !== null ? (float) $c->saldo : null,
             'saldo_em' => $c->saldo_em,

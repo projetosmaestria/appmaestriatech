@@ -71,6 +71,7 @@ não precisa vir).
 |---|---|---|---|
 | Não cadastrada | 201 | `aguardando_consentimento` | `link_conector` para o titular abrir e dar o consentimento no banco |
 | Cadastrada, o banco ainda não liberou | 200 | `aguardando_banco` | o mesmo `link_conector` (não cria outro cadastro) |
+| Conexão com falha (`situacao_banco` = `FALHA_CONEXAO`) | 200 | `aguardando_consentimento` | a conexão quebrada é revogada no mesmo cadastro (a vaga continua ocupada) e vem o `link_conector` **novo**, com o `motivo_falha_anterior` |
 | Liberada | 200 | `liberada` | `extrato` do período e o `saldo` da conta |
 | Revogada pelo cliente (`POST /revogar`) | 200 | `aguardando_consentimento` | reativada se houver vaga (409 sem vaga), com o `link_conector` |
 | Inativa (vaga liberada pela MaestriaTech) | 409 | | mensagem para pedir a reativação à MaestriaTech |
@@ -104,6 +105,15 @@ Resposta com a conta liberada:
 ```
 
 `tipo`: `C` entrada, `D` saída. `pendente`: lançamento que o banco ainda não efetivou (pode sumir ou mudar na próxima busca).
+
+### Conexão com falha
+
+Depois do consentimento, a TecnoSpeed confere a conexão com o banco. Se ela não conclui (ex.: "Falha na conexão open
+finance informada pela Pluggy" ou "A conta open finance vinculada é diferente da conta cadastrada na API"), a conta fica
+com `situacao_banco` = `FALHA_CONEXAO`, `falha_conexao` = `true`, o motivo em `motivo_falha` e `link_conector` vazio (o
+link antigo não serve mais). Esperar não resolve: cadastre a conta de novo (`POST conta` com os mesmos dados) para
+receber o link novo e peça ao titular para autorizar no banco **a mesma conta cadastrada** (banco, agência e conta). A
+rotina confere as contas não liberadas a cada 30 minutos e, assim que a conexão fica ativa, já busca o extrato.
 
 ## GET /api/open_finance/contas
 
