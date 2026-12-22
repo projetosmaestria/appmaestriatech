@@ -120,6 +120,9 @@ foi revogada. Na primeira hora depois de gerar o link a conta continua `AGUARDAN
 ainda devolva o motivo da tentativa anterior. Se a tentativa travar e não der para esperar, use `POST revogar` e depois
 `POST conta`; não faça isso enquanto o titular estiver autorizando no banco.
 
+Quando a própria TecnoSpeed já revogou a conexão ("Conector revogado após 7 dias sem resolução"), o `POST conta` devolve o
+link que ela informa na consulta da conta. Sem link disponível, a resposta é 502 e a conta continua em `FALHA_CONEXAO`.
+
 ## GET /api/open_finance/contas
 
 As contas do titular do `X-Cnpj` cadastradas com o token (ativas e inativas, com o `id` usado no extrato) e as vagas

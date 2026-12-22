@@ -517,17 +517,32 @@ class Open_finance_xkey {
      * $liberar_vaga (revogação pelo cliente na API): a conta fica inativa e REVOGADA_CLIENTE, deixa de ocupar vaga e o
      * cliente pode cadastrar outra. O POST api/open_finance/conta da mesma conta a reativa sozinho, se houver vaga
      * (reativar_revogada); a conta inativada pela MaestriaTech continua só com a MaestriaTech.
+     *
+     * Conexão que a TecnoSpeed já revogou sozinha (ex.: "Conector revogado após 7 dias sem resolução"): ela pode recusar a
+     * revogação repetida, e aí vale o link que a consulta da conta devolve (como o ERP, open_finance_reconexao.js).
      */
     public function revogar($conta, $user_id, $liberar_vaga = false)
     {
         $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($conta->account_hash) . '/openfinance/revoke', $conta->cnpj_pagador,
             array('revokeAndDisable' => false));
-        if ($r['erro'] !== '') {
-            throw new RuntimeException('A TecnoSpeed recusou a revogação: ' . $r['erro'], 502);
-        }
+        $ja_revogada = false;
         $j = is_array($r['json']) ? $r['json'] : array();
-        $link = !empty($j['openfinanceLink']) ? (string) $j['openfinanceLink'] : '';
+        if ($r['erro'] !== '') {
+            $acc = $this->consultar_hash($conta->cnpj_pagador, $conta->account_hash);
+            if (!$acc || !in_array($this->status_da_conta($acc), array('REVOGADO', 'INATIVO'), true)) {
+                throw new RuntimeException('A TecnoSpeed recusou a revogação: ' . $r['erro'], 502);
+            }
+            $ja_revogada = true;
+            $j = $acc;
+        } elseif ($this->link_da_conta($j) === '' && empty($j['openfinanceLinkUnavailableReason'])) {
+            $j = $this->consultar_hash($conta->cnpj_pagador, $conta->account_hash) ?: $j;
+        }
+        $link = $this->link_da_conta($j);
         $sem_link = !empty($j['openfinanceLinkUnavailableReason']) ? (string) $j['openfinanceLinkUnavailableReason'] : '';
+        // Nada mudou na TecnoSpeed e não há link para enviar: a conta continua como estava, para tentar de novo
+        if ($ja_revogada && $link === '' && !$liberar_vaga) {
+            throw new RuntimeException('A conexão já estava revogada na TecnoSpeed e ela não devolveu o link novo' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.', 502);
+        }
         $campos = array(
             'openfinance_id' => null, 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P', 'pausa_ate' => null,
             'protocolo_id' => null, 'protocolo_em' => null,
@@ -553,7 +568,7 @@ class Open_finance_xkey {
         if ($liberar_vaga) {
             $mensagem = 'Conexão revogada na TecnoSpeed e conta inativada: a vaga foi liberada para cadastrar outra conta.';
         } else {
-            $mensagem = 'Conexão revogada na TecnoSpeed (mesmo hash). ' . ($link !== '' ? 'Envie o link novo ao titular para autorizar de novo.'
+            $mensagem = ($ja_revogada ? 'A conexão já estava revogada na TecnoSpeed (mesmo hash). ' : 'Conexão revogada na TecnoSpeed (mesmo hash). ') . ($link !== '' ? 'Envie o link novo ao titular para autorizar de novo.'
                 : 'A TecnoSpeed não devolveu o link novo' . ($sem_link !== '' ? ' (' . $sem_link . ')' : '') . '.');
         }
         $this->log()->registrar(array('acao' => 'Conexão revogada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
