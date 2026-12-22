@@ -22,7 +22,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         <?php } ?>
 
         <div id="eb-aba-extrato">
-        <?php if (!$contas) { ?>
+        <?php // Com unidade para escolher, os filtros aparecem mesmo sem nenhuma conta (todas revogadas, por exemplo)
+        $mostra_extrato = $contas || $unidades; ?>
+        <?php if (!$mostra_extrato) { ?>
             <div class="box">
                 <div class="box-body eb-vazio">
                     <i class="fa fa-bank fa-2x"></i>
@@ -278,7 +280,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     window.addEventListener('load', function () {
         var urlBase = '<?php echo site_url('extrato_bancario') ?>/';
         var contas = <?php echo json_encode($contas) ?>;
-        if (!contas.length) { return; }
+        if (!$('#eb-conta').length) { return; }
 
         function el(tag, classe, texto) {
             var $e = $('<' + tag + '>');
@@ -385,7 +387,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             });
             if (!$conta.children().length) {
                 $conta.append(el('option', '', 'Nenhuma conta nesta unidade').attr('value', '')).prop('disabled', true);
-                semDados('Nenhuma conta desta unidade no Open Finance. A conta é configurada pela MaestriaTech, dentro da quantidade contratada.');
+                semDados('Nenhuma conta desta unidade no Open Finance. A conta é configurada pela MaestriaTech, dentro da quantidade contratada.<?php echo $pode_logs ? ' Se foi revogada, está na aba Revogado.' : ' Se a autorização foi revogada, ela volta quando o titular autorizar de novo no banco.' ?>');
                 return;
             }
             $conta.prop('disabled', false);
@@ -448,6 +450,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         });
         if (comFiltro) {
             escolherUnidade(null);
+        } else if (!contas.length) {
+            escolherUnidade(unidades[0]);
         } else {
             consultar();
         }
