@@ -115,6 +115,11 @@ link antigo não serve mais). Esperar não resolve: cadastre a conta de novo (`P
 receber o link novo e peça ao titular para autorizar no banco **a mesma conta cadastrada** (banco, agência e conta). A
 rotina confere as contas não liberadas a cada 30 minutos e, assim que a conexão fica ativa, já busca o extrato.
 
+O `link_conector` devolvido depois da falha pode ter o mesmo endereço do anterior: vale de novo, porque a conexão antiga
+foi revogada. Na primeira hora depois de gerar o link a conta continua `AGUARDANDO_CONSENTIMENTO`, mesmo que a TecnoSpeed
+ainda devolva o motivo da tentativa anterior. Se a tentativa travar e não der para esperar, use `POST revogar` e depois
+`POST conta`; não faça isso enquanto o titular estiver autorizando no banco.
+
 ## GET /api/open_finance/contas
 
 As contas do titular do `X-Cnpj` cadastradas com o token (ativas e inativas, com o `id` usado no extrato) e as vagas

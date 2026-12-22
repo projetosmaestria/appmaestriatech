@@ -30,6 +30,10 @@ class Open_finance_xkey {
     const REVOGADA_CLIENTE = 'REVOGADA_CLIENTE';
     // A TecnoSpeed não concluiu a conexão (openFinanceErrorMessage): só revogar e dar o consentimento de novo resolve
     const FALHA_CONEXAO = 'FALHA_CONEXAO';
+    // Depois de gerar o link, o motivo de falha pode ser da tentativa anterior: tempo para o titular concluir o vínculo
+    // (60 minutos na tela do Santander) e validade do link sem uso (72 horas, a conta segue REVOGADO até ele ser aberto)
+    const MINUTOS_VINCULO = 60;
+    const HORAS_LINK = 72;
 
     private $CI;
 
@@ -752,9 +756,16 @@ class Open_finance_xkey {
             $id = $this->id_da_conta($acc);
             $status = strtoupper(trim((string) (isset($acc['statusOpenfinance']) ? $acc['statusOpenfinance'] : (isset($acc['statusOpenFinance']) ? $acc['statusOpenFinance'] : ''))));
             $motivo = self::motivo_da_falha($acc);
-            if ($id !== '' && $id !== (string) $conta->openfinance_id) {
+            // openfinanceId novo = o titular começou outra tentativa (ele nasce ao iniciar o vínculo, não na autorização)
+            $nova_tentativa = $id !== '' && $id !== (string) $conta->openfinance_id;
+            if ($nova_tentativa) {
                 $this->CI->of_contas->alterar($conta->id, array('openfinance_id' => $id));
                 $conta->openfinance_id = $id;
+            }
+            if ($status !== 'ATIVO' && $motivo !== '' && self::vinculo_em_andamento($conta->alterada_em ?: $conta->criada_em, $status, $nova_tentativa, $agora)) {
+                $this->marcar($conta, array('sinc_situacao' => 'P', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
+                    'sinc_mensagem' => 'Aguardando o titular concluir a autorização no banco pelo link do conector.'));
+                return 'aguardando o titular concluir o vínculo (TecnoSpeed: ' . $status . ')';
             }
             if ($status !== 'ATIVO' && $motivo !== '') {
                 $this->marcar($conta, array('sinc_situacao' => 'E', 'situacao_banco' => self::FALHA_CONEXAO, 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
@@ -776,6 +787,23 @@ class Open_finance_xkey {
             // ATIVO (ou sem a situação informada, com o openfinanceId): já busca o extrato nesta execução
         }
         return $this->sincronizar($conta, $agora);
+    }
+
+    /**
+     * O titular ainda pode estar concluindo o vínculo? Logo depois de revogar, a TecnoSpeed segue devolvendo o motivo da
+     * tentativa anterior: marcar falha aí esconderia o link e faria o próximo POST conta derrubar a tentativa em curso.
+     */
+    public static function vinculo_em_andamento($link_em, $status, $nova_tentativa, $agora)
+    {
+        if ($nova_tentativa && $status !== 'REVOGADO') {
+            return true;
+        }
+        $desde = $link_em ? strtotime($link_em) : false;
+        if (!$desde) {
+            return false;
+        }
+        $prazo = $status === 'REVOGADO' ? self::HORAS_LINK * 3600 : self::MINUTOS_VINCULO * 60;
+        return $agora - $desde < $prazo;
     }
 
     /** Motivo da falha da conexão que a TecnoSpeed devolve na conta (openFinanceErrorMessage), '' sem falha. */
