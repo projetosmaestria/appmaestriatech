@@ -56,7 +56,7 @@ class Open_finance extends Admin_Controller {
         session_write_close();
         @set_time_limit(self::TEMPO_LIMITE_SEG);
         try {
-            $linhas = $this->comparacao_atual();
+            list($linhas, $erros) = $this->comparacao_atual();
         } catch (RuntimeException $e) {
             $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 502);
             return;
@@ -66,6 +66,7 @@ class Open_finance extends Admin_Controller {
             'consultado_em' => date('d/m/Y H:i:s'),
             'resumo' => $this->open_finance_model->resumo($linhas),
             'linhas' => $linhas,
+            'erros' => $erros,
         ));
     }
 
@@ -106,19 +107,21 @@ class Open_finance extends Admin_Controller {
         }
 
         try {
-            $linhas = $this->comparacao_atual();
-            $falhas = array();
-            foreach ($linhas as $l) {
-                if ($l['situacao'] === 'erro') {
-                    $falhas[] = $this->formatar_documento($l['documento']) . ' (' . $l['unidade'] . '): ' . $l['erro'];
-                }
+            // Quem deu erro na consulta (aba Erros) fica fora da fotografia, e a apuração registra quem ficou.
+            list($linhas, $erros) = $this->comparacao_atual();
+            if (!$linhas) {
+                throw new RuntimeException($erros ? 'Todos os ' . count($erros) . ' CNPJs deram erro na consulta à TecnoSpeed (veja a aba Erros).' : 'Nenhuma unidade com habilitação de Open Finance.');
             }
-            if ($falhas) {
-                // Apuração parcial não é gravada como concluída.
-                throw new RuntimeException('Não foi possível consultar ' . count($falhas) . ' CNPJ(s) na TecnoSpeed: ' . implode('; ', $falhas));
+            $fora = '';
+            if ($erros) {
+                $nomes = array();
+                foreach ($erros as $l) {
+                    $nomes[] = $l['unidade'] . ' (' . $this->formatar_documento($l['documento']) . ')';
+                }
+                $fora = count($erros) . ' fora da apuração por erro na consulta: ' . implode('; ', $nomes) . '.';
             }
             $resumo = $this->open_finance_model->resumo($linhas);
-            if (!$this->open_finance_model->concluir($id, $linhas, $resumo)) {
+            if (!$this->open_finance_model->concluir($id, $linhas, $resumo, $fora)) {
                 throw new RuntimeException('Não foi possível gravar os itens da apuração no banco de dados. Nada foi gravado; tente de novo.');
             }
         } catch (Exception $e) {
@@ -130,9 +133,9 @@ class Open_finance extends Admin_Controller {
         }
         $this->open_finance_model->destravar();
         // Devolve também as linhas apuradas: a tela passa a mostrar exatamente o que foi gravado.
-        $this->responder_json(array('erro' => false, 'id' => $id, 'resumo' => $resumo, 'linhas' => $linhas,
+        $this->responder_json(array('erro' => false, 'id' => $id, 'resumo' => $resumo, 'linhas' => $linhas, 'erros' => $erros,
             'consultado_em' => date('d/m/Y H:i:s'),
-            'msg' => 'Apuração nº ' . $id . ' concluída: ' . count($linhas) . ' unidades/pagadores gravados.'));
+            'msg' => 'Apuração nº ' . $id . ' concluída: ' . count($linhas) . ' unidades/pagadores gravados.' . ($fora !== '' ? ' ' . $fora : '')));
     }
 
     // Cadastros duplicados de um pagador, conferidos um a um na TecnoSpeed (GET documento). Só leitura.
@@ -295,13 +298,23 @@ class Open_finance extends Admin_Controller {
         return null;
     }
 
-    // Consulta a TecnoSpeed e as habilitações agora. Lança RuntimeException quando a TecnoSpeed falha.
+    // Consulta a TecnoSpeed e as habilitações agora: array(linhas, linhas com erro na consulta do CNPJ). Lança
+    // RuntimeException quando a TecnoSpeed falha para todos.
     private function comparacao_atual()
     {
         $this->load->library('tecnospeed_open_finance');
         $habilitacoes = $this->open_finance_model->habilitacoes_por_documento();
         $pagadores = $this->tecnospeed_open_finance->consultar($this->open_finance_model->documentos_habilitados($habilitacoes));
-        return $this->open_finance_model->montar_comparacao($habilitacoes, $pagadores);
+        $linhas = array();
+        $erros = array();
+        foreach ($this->open_finance_model->montar_comparacao($habilitacoes, $pagadores) as $l) {
+            if ($l['situacao'] === 'erro') {
+                $erros[] = $l;
+            } else {
+                $linhas[] = $l;
+            }
+        }
+        return array($linhas, $erros);
     }
 
     private function apuracao_json($a)

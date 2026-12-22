@@ -45,10 +45,10 @@ class Open_finance_model extends CI_Model {
         return (int) $this->session->userdata('empresa_id');
     }
 
-    // Situações da consulta atual (filtro da tela).
+    // Situações da consulta atual (filtro da tela). As com erro ficam na aba Erros.
     public function situacoes()
     {
-        return $this->situacoes;
+        return array_diff_key($this->situacoes, array('erro' => true));
     }
 
     // Rótulos de todas as situações, inclusive as que só existem em apurações antigas.
@@ -280,9 +280,9 @@ class Open_finance_model extends CI_Model {
 
     /**
      * Grava os itens e conclui a apuração numa transação: ou entram todos os itens e a apuração fica concluída,
-     * ou nada entra (e quem chamou marca o erro).
+     * ou nada entra (e quem chamou marca o erro). $mensagem: quem ficou de fora por erro na consulta.
      */
-    public function concluir($id_apuracao, $linhas, $resumo)
+    public function concluir($id_apuracao, $linhas, $resumo, $mensagem = '')
     {
         $itens = array();
         foreach ($linhas as $l) {
@@ -321,6 +321,7 @@ class Open_finance_model extends CI_Model {
                 'habilitacoes_ativas' => (int) $resumo['habilitacoes_ativas'],
                 'divergencias' => (int) $resumo['divergencias'],
                 'sem_unidade' => (int) $resumo['sem_unidade'],
+                'mensagem' => $mensagem !== '' ? mb_substr($mensagem, 0, 2000, 'UTF-8') : null,
             ));
         // Só a apuração ainda em andamento é concluída (nunca regrava uma apuração encerrada).
         $ok = $this->db->affected_rows() === 1;

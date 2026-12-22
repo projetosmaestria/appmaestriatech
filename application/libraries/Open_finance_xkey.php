@@ -612,12 +612,13 @@ class Open_finance_xkey {
      * ------------------------------------------------------------------- */
 
     const MAX_CONSULTAS_REPETIDAS = 60;
+    const DIAS_USO_REPETIDAS = 7;
 
     /**
-     * Cadastros ativos da mesma conta bancária no pagador (CNPJ), com o que fazer em cada um. Só consulta: um
-     * GET /account/{hash} por cadastro. acao: 'manter' (conexão com o banco ativa, ou em uso aqui), 'desligar' (outro
-     * cadastro da mesma conta é o conectado), 'escolher' (nenhum conectado: a pessoa decide qual fica) ou
-     * 'nao_conferido'. Lança RuntimeException se a TecnoSpeed não responder.
+     * Cadastros ativos da mesma conta bancária no pagador (CNPJ), com o que fazer em cada um. Só consulta: a bilhetagem
+     * dos últimos DIAS_USO_REPETIDAS dias (extratos e lançamentos puxados por hash: mostra qual está em uso, no ERP ou
+     * em outro sistema) e um GET /account/{hash} por cadastro (conexão com o banco). acao em decidir_repetidas().
+     * Lança RuntimeException se a TecnoSpeed não responder.
      */
     public function repetidas($documento)
     {
@@ -627,6 +628,7 @@ class Open_finance_xkey {
         if (!$p || $p['erro'] !== '') {
             throw new RuntimeException($p ? $p['erro'] : 'CNPJ não consultado na TecnoSpeed.', 502);
         }
+        $uso = $this->uso_por_hash($documento);
         $consultas = 0;
         $grupos = array();
         foreach ($p['contas'] as $c) {
@@ -641,6 +643,8 @@ class Open_finance_xkey {
                 'hash' => $c['hash'], 'banco' => $c['banco'], 'agencia' => $c['agencia'], 'conta' => $c['conta'], 'operacao' => $operacao,
                 'conferida' => (bool) $acc, 'conectada' => $acc && $this->conexao_ativa($acc), 'status' => $acc ? $this->status_da_conta($acc) : '',
                 'aqui' => $aqui && $aqui->situacao === 'A',
+                'extratos' => isset($uso['h' . $c['hash']]) ? $uso['h' . $c['hash']]['extratos'] : 0,
+                'lancamentos' => isset($uso['h' . $c['hash']]) ? $uso['h' . $c['hash']]['lancamentos'] : 0,
             );
         }
         $resultado = array();
@@ -648,32 +652,94 @@ class Open_finance_xkey {
             if (count($itens) < 2) {
                 continue;
             }
-            $conectadas = 0;
-            $falhas = 0;
-            foreach ($itens as $i) {
-                $conectadas += $i['conectada'] ? 1 : 0;
-                $falhas += $i['conferida'] ? 0 : 1;
-            }
-            foreach ($itens as $k => $i) {
-                if (!$i['conferida']) {
-                    $acao = array('nao_conferido', 'A TecnoSpeed não respondeu sobre este cadastro. Tente de novo.');
-                } elseif ($i['conectada']) {
-                    $acao = array('manter', $conectadas > 1 ? 'Conectado ao banco, mas há ' . $conectadas . ' conectados: confira no ERP qual está em uso.' : 'Conectado ao banco: é o que traz o extrato.');
-                } elseif ($i['aqui']) {
-                    $acao = array('manter', 'Em uso pela API do MaestriaTech.');
-                } elseif ($conectadas > 0) {
-                    $acao = array('desligar', 'Sem conexão com o banco; a mesma conta já está conectada em outro cadastro.');
-                } elseif ($falhas > 0) {
-                    $acao = array('nao_conferido', 'Falta conferir outro cadastro desta conta, que pode ser o conectado. Tente de novo.');
-                } else {
-                    $acao = array('escolher', 'Nenhum cadastro desta conta está conectado: escolha quais desligar e mantenha um.');
-                }
-                $itens[$k]['acao'] = $acao[0];
-                $itens[$k]['motivo'] = $acao[1];
-            }
-            $resultado[] = $itens;
+            $resultado[] = $this->decidir_repetidas($itens);
         }
-        return array('documento' => $documento, 'nome' => $p['nome'], 'grupos' => $resultado);
+        return array('documento' => $documento, 'nome' => $p['nome'], 'dias' => self::DIAS_USO_REPETIDAS, 'grupos' => $resultado);
+    }
+
+    // Extratos e lançamentos puxados por accountHash nos últimos dias (bilhetagem da TecnoSpeed): array('h<hash>' => array)
+    private function uso_por_hash($documento)
+    {
+        $r = $this->ts()->requisitar('GET', '/statement/billing/openfinance?dateStart=' . date('Y-m-d', strtotime('-' . self::DIAS_USO_REPETIDAS . ' days'))
+            . '&dateEnd=' . date('Y-m-d'), $documento);
+        if ($r['status'] === 404) {
+            return array();
+        }
+        if ($r['erro'] !== '' || !is_array($r['json'])) {
+            throw new RuntimeException('Não foi possível ver qual cadastro está puxando o extrato: ' . ($r['erro'] !== '' ? $r['erro'] : 'resposta inesperada da TecnoSpeed.'), 502);
+        }
+        $uso = array();
+        foreach ($r['json'] as $sh) {
+            foreach (isset($sh['payers']) && is_array($sh['payers']) ? $sh['payers'] : array() as $pagador) {
+                foreach (isset($pagador['accounts']) && is_array($pagador['accounts']) ? $pagador['accounts'] : array() as $c) {
+                    if (!empty($c['account_hash'])) {
+                        $uso['h' . $c['account_hash']] = array('extratos' => isset($c['statement']) ? (int) $c['statement'] : 0,
+                            'lancamentos' => isset($c['statementTransactions']) ? (int) $c['statementTransactions'] : 0);
+                    }
+                }
+            }
+        }
+        return $uso;
+    }
+
+    /**
+     * O que fazer em cada cadastro da mesma conta: 'manter', 'desligar', 'escolher' (a pessoa decide) ou 'nao_conferido'.
+     * Vale primeiro quem puxou extrato (conta sem movimento puxa sem lançamentos): um só, ele fica e os outros são
+     * desligados. De vários, saem os que perderam a conexão, se um conectado também puxa. Sem ninguém puxando, vale a conexão com o banco. O cadastro em uso aqui nunca é desligado.
+     */
+    private function decidir_repetidas($itens)
+    {
+        $conectados = array();
+        $puxaram = array();
+        $falhas = 0;
+        foreach ($itens as $k => $i) {
+            if ($i['conectada']) {
+                $conectados[] = $k;
+            }
+            $falhas += $i['conferida'] ? 0 : 1;
+            if ($i['extratos'] > 0 || $i['lancamentos'] > 0) {
+                $puxaram[] = $k;
+            }
+        }
+        // Só os que puxam e seguem conectados (ou sem resposta sobre a conexão), se houver algum conectado entre eles
+        $em_uso = $puxaram;
+        if (array_intersect($puxaram, $conectados)) {
+            $em_uso = array_values(array_filter($puxaram, function ($k) use ($itens) {
+                return $itens[$k]['conectada'] || !$itens[$k]['conferida'];
+            }));
+        }
+        foreach ($itens as $k => $i) {
+            $puxando = in_array($k, $em_uso, true);
+            // Quem puxou perdeu a conexão e outro cadastro está conectado (conta refeita há pouco)
+            $trocada = count($em_uso) === 1 && $itens[$em_uso[0]]['conferida'] && !$itens[$em_uso[0]]['conectada'] && $conectados;
+            if ($i['aqui']) {
+                $acao = array('manter', 'Em uso pela API do MaestriaTech.');
+            } elseif (count($em_uso) === 1 && !$trocada) {
+                $acao = $puxando ? array('manter', 'É o que está puxando o extrato.') : array('desligar', in_array($k, $puxaram, true) ? 'Puxou o extrato nos últimos dias, mas perdeu a conexão; quem puxa agora é outro cadastro.' : 'Não puxa o extrato: quem puxa é outro cadastro desta conta.');
+            } elseif ($trocada) {
+                if ($puxando) {
+                    $acao = array('escolher', 'Puxou o extrato nos últimos dias, mas perdeu a conexão com o banco; o conectado agora é outro.');
+                } else {
+                    $acao = $i['conectada'] ? array('manter', 'Conectado ao banco agora.') : array('desligar', 'Não puxa o extrato e não está conectado ao banco.');
+                }
+            } elseif ($em_uso) {
+                $acao = $puxando ? array('escolher', 'Há ' . count($em_uso) . ' cadastros puxando o extrato desta conta: confira qual manter.')
+                    : array('desligar', in_array($k, $puxaram, true) ? 'Puxou o extrato nos últimos dias, mas perdeu a conexão; quem puxa agora é outro cadastro.' : 'Não puxa o extrato: quem puxa é outro cadastro desta conta.');
+            } elseif ($falhas > 0) {
+                $acao = array('nao_conferido', 'A TecnoSpeed não respondeu sobre a conexão de um cadastro desta conta. Tente de novo.');
+            } elseif (count($conectados) === 1) {
+                $acao = $i['conectada'] ? array('manter', 'Conectado ao banco, mas nenhum cadastro desta conta puxou o extrato nos últimos dias.')
+                    : array('desligar', 'Não puxa o extrato e não está conectado ao banco; outro cadastro está.');
+            } else {
+                $acao = array('escolher', $conectados ? 'Há ' . count($conectados) . ' cadastros conectados e nenhum puxou o extrato nos últimos dias: escolha qual manter.'
+                    : 'Nenhum cadastro desta conta puxa o extrato nem está conectado: escolha qual manter.');
+            }
+            $itens[$k]['em_uso'] = $puxando;
+            $itens[$k]['puxou'] = in_array($k, $puxaram, true);
+            $itens[$k]['acao'] = $acao[0];
+            $itens[$k]['motivo'] = $acao[1];
+        }
+        return $itens;
     }
 
     /**

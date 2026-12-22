@@ -12,12 +12,13 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     <section class="content of-page">
         <?php if (!empty($message)) { echo $message; } ?>
 
-        <?php if ($pode_historico) { ?>
-            <nav class="of-abas">
-                <a href="#" class="is-ativa" data-aba="atual"><i class="fa fa-exchange"></i> Comparação atual</a>
+        <nav class="of-abas">
+            <a href="#" class="is-ativa" data-aba="atual"><i class="fa fa-exchange"></i> Comparação atual</a>
+            <a href="#" data-aba="erros"><i class="fa fa-exclamation-triangle"></i> Erros <span class="label label-danger" id="of-erros-total" style="display:none"></span></a>
+            <?php if ($pode_historico) { ?>
                 <a href="#" data-aba="historico"><i class="fa fa-history"></i> Histórico de apurações</a>
-            </nav>
-        <?php } ?>
+            <?php } ?>
+        </nav>
 
         <div id="of-aba-atual">
             <div class="row">
@@ -73,6 +74,28 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     <strong>Habilitações MaestriaTech</strong>: quantidade de contas do módulo OpenFinance em todas as habilitações do produto SAX - OpenFinance da unidade;
                     <strong>ativas</strong>: só nas habilitações vigentes com o módulo liberado. Cada unidade com habilitação é consultada
                     na TecnoSpeed pelo CNPJ, como pagador; só as contas de pagador ativo contam.
+                </div>
+            </div>
+        </div>
+
+        <div id="of-aba-erros" style="display:none">
+            <div class="box">
+                <div class="box-body table-responsive no-padding">
+                    <table class="table of-tabela">
+                        <thead>
+                            <tr>
+                                <th>Unidade</th>
+                                <th style="width:165px">CNPJ</th>
+                                <th class="text-center" style="width:120px">Habilitações ativas MaestriaTech</th>
+                                <th>Erro na consulta</th>
+                            </tr>
+                        </thead>
+                        <tbody id="of-erros-linhas"></tbody>
+                    </table>
+                </div>
+                <div class="box-footer of-legenda">
+                    A TecnoSpeed não devolveu os dados destas unidades na última consulta. Elas não entram na comparação, nos totais nem no
+                    APURADOR; quando a consulta voltar a funcionar, a unidade volta sozinha para a comparação.
                 </div>
             </div>
         </div>
@@ -368,7 +391,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         var podeDesligar = <?php echo $pode_desligar ? 'true' : 'false' ?>;
         var acoes = {
             manter: {texto: 'Manter', classe: 'label-success'},
-            desligar: {texto: 'Pode desligar', classe: 'label-danger'},
+            desligar: {texto: 'Desligar', classe: 'label-danger'},
             escolher: {texto: 'Escolher', classe: 'label-warning'},
             nao_conferido: {texto: 'Não conferido', classe: 'label-default'}
         };
@@ -393,23 +416,26 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 return;
             }
             var $aviso = $('<div>').appendTo($corpo);
-            $corpo.append(el('p', 'of-sub', 'Já vêm marcados os cadastros sem conexão de uma conta que está conectada em outro cadastro. Desligar para o extrato deles e '
-                + 'os tira da contagem de contas ativas; o cadastro conectado ao banco não é alterado.'));
+            $corpo.append(el('p', 'of-sub', 'A tela mostra o que cada hash puxou na TecnoSpeed nos últimos ' + r.dias + ' dias. O que está puxando o extrato fica, e os outros da mesma conta '
+                + 'já vêm marcados para desligar. Desligar tira o cadastro da contagem de contas ativas.'));
             var $tbody = el('tbody');
             $.each(r.grupos, function (g, itens) {
                 var c0 = itens[0];
                 $tbody.append(el('tr').append(el('td', 'of-nome', 'Banco ' + c0.banco + ' · Ag. ' + c0.agencia + ' · C/C ' + c0.conta
-                    + (c0.operacao ? ' · Operação ' + c0.operacao : '') + ' (' + itens.length + ' cadastros)').attr('colspan', 5)));
+                    + (c0.operacao ? ' · Operação ' + c0.operacao : '') + ' (' + itens.length + ' cadastros)').attr('colspan', 6)));
                 $.each(itens, function (i, c) {
                     var livre = podeDesligar && (c.acao === 'desligar' || c.acao === 'escolher');
                     var $marca = el('input').attr({type: 'checkbox', 'data-grupo': g, title: 'Desligar este cadastro'}).val(c.hash)
                         .prop('checked', livre && c.acao === 'desligar').prop('disabled', !livre);
-                    $tbody.append(el('tr').append(el('td', 'text-center').append($marca)).append(el('td', 'of-cnpj', c.hash)).append(el('td', '', c.status || '–'))
+                    $tbody.append(el('tr').append(el('td', 'text-center').append($marca)).append(el('td', 'of-cnpj', c.hash))
+                        .append(el('td').append(c.em_uso ? el('span', 'label label-primary', 'Puxando extrato') : el('span', c.puxou ? 'label label-default' : 'of-sub', c.puxou ? 'Puxou, sem conexão' : 'Não puxa'))
+                            .append(el('div', 'of-sub', c.extratos + ' extrato(s) · ' + c.lancamentos + ' lançamento(s)')))
+                        .append(el('td', '', c.status || 'Sem resposta'))
                         .append(el('td').append(el('span', 'label ' + acoes[c.acao].classe, acoes[c.acao].texto))).append(el('td', 'of-sub', c.motivo)));
                 });
             });
             $corpo.append(el('div', 'table-responsive').append(el('table', 'table of-tabela').append(el('thead').append(el('tr')
-                .append(el('th', 'text-center', 'Desligar')).append(el('th', '', 'Hash')).append(el('th', '', 'Conexão')).append(el('th', '', 'O que fazer')).append(el('th', '', 'Motivo'))))
+                .append(el('th', 'text-center', 'Desligar')).append(el('th', '', 'Hash')).append(el('th', '', 'Extrato (' + r.dias + ' dias)')).append(el('th', '', 'Conexão com o banco')).append(el('th', '', 'O que fazer')).append(el('th', '', 'Motivo'))))
                 .append($tbody)));
             if (!podeDesligar) { return; }
             var $botao = el('button', 'btn btn-danger').attr('type', 'button').css('margin-top', '12px').appendTo($corpo);
@@ -467,8 +493,25 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $('#of-kpi-divergencias-detalhe').text(r.sem_pagador ? r.sem_pagador + ' habilitada(s) sem pagador ativo' : 'para conferir');
         }
 
+        // Aba Erros: unidades que a TecnoSpeed não respondeu. aviso = texto no lugar da lista (consultando ou falha geral)
+        function mostrarErros(erros, aviso) {
+            var $tbody = $('#of-erros-linhas').empty();
+            $('#of-erros-total').text(erros.length).toggle(erros.length > 0);
+            if (!erros.length) {
+                $tbody.append(el('tr').append(el('td', 'of-vazio', aviso || 'Nenhuma unidade com erro na consulta.').attr('colspan', 4)));
+                return;
+            }
+            $.each(erros, function (i, l) {
+                var $unidade = el('td').append(el('div', 'of-nome', l.unidade || '–'));
+                if (l.unidades_qtd > 1) { $unidade.append(el('div', 'of-sub', l.unidades_qtd + ' unidades com este CNPJ (somadas)')); }
+                $tbody.append(el('tr', 'of-historico-linha').append($unidade).append(el('td', 'of-cnpj', formatarDocumento(l.documento)))
+                    .append(celulaNumero(l.habilitacoes_ativas)).append(el('td', 'text-red', l.erro)));
+            });
+        }
+
         function mostrarComparacao(dados) {
             linhasAtuais = dados.linhas || [];
+            mostrarErros(dados.erros || []);
             mostrarResumo(dados.resumo);
             $('#of-consultado').text('Consultado em ' + dados.consultado_em);
             $linhas.empty();
@@ -484,12 +527,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             var $botao = $('#of-atualizar').prop('disabled', true);
             alerta($('#of-alerta'));
             linhasAtuais = [];
+            mostrarErros([], 'Consultando a TecnoSpeed...');
             $linhas.empty().append(el('tr').append(el('td', 'of-vazio').attr('colspan', 7)
                 .append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' Consultando a TecnoSpeed e as habilitações...'))));
             $.ajax({url: urlBase + 'consultar', dataType: 'json', timeout: 200000})
                 .done(mostrarComparacao)
                 .fail(function (xhr) {
                     $linhas.empty().append(el('tr').append(el('td', 'of-vazio', 'Não foi possível montar a comparação.').attr('colspan', 7)));
+                    mostrarErros([], 'Não foi possível montar a comparação.');
                     alerta($('#of-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível consultar a TecnoSpeed'));
                 })
                 .always(function () { $botao.prop('disabled', false); });
@@ -532,6 +577,19 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 });
         });
 
+        /* ---------------- abas ---------------- */
+
+        $('.of-abas a').on('click', function (e) {
+            e.preventDefault();
+            var aba = $(this).attr('data-aba');
+            $('.of-abas a').removeClass('is-ativa');
+            $(this).addClass('is-ativa');
+            $('#of-aba-atual').toggle(aba === 'atual');
+            $('#of-aba-erros').toggle(aba === 'erros');
+            $('#of-aba-historico').toggle(aba === 'historico');
+            if (aba === 'historico' && !historicoCarregado) { carregarHistorico(true); }
+        });
+
         consultar();
 
         /* ---------------- histórico ---------------- */
@@ -541,16 +599,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         var historicoCarregado = false;
         var proximo = null;
         var apuracoes = [];
-
-        $('.of-abas a').on('click', function (e) {
-            e.preventDefault();
-            var aba = $(this).attr('data-aba');
-            $('.of-abas a').removeClass('is-ativa');
-            $(this).addClass('is-ativa');
-            $('#of-aba-atual').toggle(aba === 'atual');
-            $('#of-aba-historico').toggle(aba === 'historico');
-            if (aba === 'historico' && !historicoCarregado) { carregarHistorico(true); }
-        });
 
         function linhaHistorico(a) {
             var $tr = el('tr', 'of-historico-linha');
@@ -564,7 +612,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $tr.append(el('td', 'text-center' + (concluida && a.divergencias ? ' text-red' : ''), concluida ? a.divergencias : '–'));
             var st = statusApuracao[a.status] || {texto: a.status, classe: 'label-default'};
             var $status = el('td').append(el('span', 'label ' + st.classe, st.texto));
-            if (a.status === 'E' && a.mensagem) { $status.attr('title', a.mensagem); }
+            if (a.mensagem) { $status.attr('title', a.mensagem); }
+            if (concluida && a.mensagem) { $status.append(el('div', 'of-sub', 'com unidades de fora')); }
             $tr.append($status);
             $tr.append(el('td').append(el('button', 'btn btn-default btn-xs of-ver-apuracao').attr({type: 'button', 'data-id': a.id})
                 .append(el('i', 'fa fa-eye')).append(document.createTextNode(' Ver detalhes'))));
@@ -659,6 +708,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         return;
                     }
                     $corpo.append(resumoApuracao(a));
+                    if (a.mensagem) { $corpo.append(el('div', 'alert alert-warning', a.mensagem)); }
                     var $busca = el('input', 'form-control').attr({type: 'search', placeholder: 'Buscar por pagador, CNPJ ou unidade...'}).css({maxWidth: '360px', marginBottom: '10px'});
                     var $tbody = el('tbody');
                     var $tabela = el('table', 'table of-tabela').append(el('thead').append(el('tr')
@@ -747,7 +797,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         $vazio.toggle(!visiveis);
                     }
                     $so.on('change', filtrar);
-                    $corpo.empty().append($r)
+                    $corpo.empty().append($r);
+                    // Quem ficou fora por erro numa das apurações aparece como "Passou/Deixou de aparecer"
+                    $.each([dados.base, dados.atual], function (i, a) {
+                        if (a.mensagem) { $corpo.append(el('div', 'alert alert-warning', 'Apuração #' + a.id + ': ' + a.mensagem)); }
+                    });
+                    $corpo
                         .append(el('div', 'checkbox').append(el('label').append($so).append(document.createTextNode(' Mostrar só as unidades com mudança'))))
                         .append(el('div', 'table-responsive').append($tabela));
                     filtrar();
