@@ -803,7 +803,7 @@ class Open_finance_xkey {
     /**
      * Tira os cadastros duplicados escolhidos da contagem: desliga o extrato ou, no banco em que a TecnoSpeed não deixa,
      * revoga e, em último caso, exclui o cadastro (tirar_da_tecnospeed). Confere tudo de novo antes: só mexe no que
-     * repetidas() permite e nunca em todos os cadastros de uma conta. Devolve array(array(hash, conta, ok, como, erro)).
+     * repetidas() permite. Pode tirar todos os cadastros de uma conta, se a pessoa quiser. Devolve array(array(hash, conta, ok, como, erro)).
      */
     public function desligar_repetidas($documento, $hashes)
     {
@@ -811,19 +811,14 @@ class Open_finance_xkey {
         $analise = $this->repetidas($documento);
         $desligar = array();
         foreach ($analise['grupos'] as $itens) {
-            $restam = 0;
             foreach ($itens as $i) {
                 if (!isset($escolhidos[$i['hash']])) {
-                    $restam++;
                     continue;
                 }
                 if ($i['acao'] !== 'desligar' && $i['acao'] !== 'escolher') {
                     throw new RuntimeException('O cadastro ' . substr($i['hash'], 0, 6) . '... não pode ser desligado: ' . $i['motivo'] . ' Nada foi alterado.', 422);
                 }
                 $desligar[] = $i;
-            }
-            if ($restam === 0) {
-                throw new RuntimeException('Mantenha pelo menos um cadastro de cada conta. Nada foi alterado.', 422);
             }
         }
         if (count($desligar) !== count($escolhidos)) {

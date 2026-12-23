@@ -628,7 +628,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 $corpo.append(el('div', 'alert alert-success', 'Nenhuma conta duplicada neste pagador.'));
                 return;
             }
-            var $aviso = $('<div>').appendTo($corpo);
             $corpo.append(el('p', 'of-sub', 'A tela mostra o que cada hash puxou na TecnoSpeed nos últimos ' + r.dias + ' dias. O que está puxando o extrato fica, e os outros da mesma conta '
                 + 'já vêm marcados para desligar. Desligar tira o cadastro da contagem; se a TecnoSpeed não deixar desligar, ele é revogado ou excluído de vez.'));
             var $tbody = el('tbody');
@@ -657,20 +656,18 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 var n = marcados().length;
                 $botao.text(n ? 'Desligar ' + n + (n === 1 ? ' cadastro' : ' cadastros') : 'Nenhum cadastro marcado').prop('disabled', !n);
             }
-            $tbody.on('change', 'input', function () {
-                // Pelo menos um cadastro de cada conta fica
-                var $grupo = $tbody.find('input[data-grupo="' + $(this).attr('data-grupo') + '"]');
-                if (this.checked && $grupo.filter(':checked').length === $grupo.length) {
-                    this.checked = false;
-                    alerta($aviso, 'warning', 'Mantenha pelo menos um cadastro de cada conta.');
-                }
-                atualizar();
-            });
+            $tbody.on('change', 'input', atualizar);
+            // Contas em que todos os cadastros foram marcados: pode, mas a confirmação avisa
+            function contasSemCadastro() {
+                return $.grep(r.grupos, function (itens, g) { return $tbody.find('input[data-grupo="' + g + '"]:not(:checked)').length === 0; }).length;
+            }
             atualizar();
             $botao.on('click', function () {
                 var hashes = marcados().map(function () { return this.value; }).get();
+                var sem = contasSemCadastro();
                 confirmar(hashes.length === 1 ? 'Desligar 1 cadastro duplicado?' : 'Desligar ' + hashes.length + ' cadastros duplicados?',
-                    (l.pagador || l.unidade) + ': os cadastros marcados saem da TecnoSpeed: são desligados ou, se ela não deixar, revogados ou excluídos de vez, sem volta. Os desmarcados não mudam.',
+                    (l.pagador || l.unidade) + ': os cadastros marcados saem da TecnoSpeed: são desligados ou, se ela não deixar, revogados ou excluídos de vez, sem volta. Os desmarcados não mudam.'
+                        + (sem ? ' ' + (sem === 1 ? '1 conta fica' : sem + ' contas ficam') + ' sem nenhum cadastro: para usar de novo, será preciso cadastrar e autorizar outra vez.' : ''),
                     function () { desligar(hashes); });
             });
             function desligar(hashes) {
