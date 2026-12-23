@@ -330,7 +330,7 @@ class Habilitacoes extends Admin_Controller {
     /* ---------------------------------------------------------------------
      * Open Finance (chamado 52445): contas bancárias do cliente no produto SAX - OpenFinance. A Xkey cadastra a conta
      * na TecnoSpeed dentro da quantidade do módulo OpenFinance (somada entre matriz e filiais; com o SAX Web ERP vigente,
-     * as contas do ERP também contam) e envia o link do conector ao titular. O cliente vê o extrato no menu Open Finance.
+     * as contas do ERP também contam) e envia o link do conector ao titular. O cliente vê o extrato no menu Extrato bancário.
      * ------------------------------------------------------------------- */
 
     // Contas do cliente e o uso da licença (sem consultar a TecnoSpeed)

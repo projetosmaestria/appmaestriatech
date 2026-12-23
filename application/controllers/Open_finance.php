@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
- * Open Finance: conferência das habilitações de Open Finance do MaestriaTech com os pagadores e contas ativas na TecnoSpeed
+ * Menu "Conferência Open Finance": conferência das habilitações de Open Finance do MaestriaTech com os pagadores e contas ativas na TecnoSpeed
  * (cada CNPJ com habilitação é consultado como pagador),
  * apurações gravadas e histórico.
  *
@@ -28,9 +28,9 @@ class Open_finance extends Admin_Controller {
     {
         parent::__construct();
         $this->load->model('open_finance_model');
-        $this->page_title->push('Open Finance');
+        $this->page_title->push('Conferência Open Finance');
         $this->data['pagetitle'] = $this->page_title->show();
-        $this->breadcrumbs->unshift(1, 'Open Finance', 'open_finance');
+        $this->breadcrumbs->unshift(1, 'Conferência Open Finance', 'open_finance');
     }
 
     public function index()

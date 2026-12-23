@@ -2,7 +2,7 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
- * Open Finance do cliente (menu lateral "Open Finance", chamado 52445): o cliente consulta no MaestriaTech o extrato das
+ * Open Finance do cliente (menu lateral "Extrato bancário", chamado 52445): o cliente consulta no MaestriaTech o extrato das
  * contas bancárias que a Xkey cadastrou em Habilitações > Produtos do cliente > SAX - OpenFinance > Contas bancárias,
  * sem o SAX Web ERP.
  *
@@ -20,9 +20,9 @@ class Extrato_bancario extends Admin_Controller {
     {
         parent::__construct();
         $this->load->model('open_finance_contas_model', 'of_contas');
-        $this->page_title->push('Open Finance');
+        $this->page_title->push('Extrato bancário');
         $this->data['pagetitle'] = $this->page_title->show();
-        $this->breadcrumbs->unshift(1, 'Open Finance', 'extrato_bancario');
+        $this->breadcrumbs->unshift(1, 'Extrato bancário', 'extrato_bancario');
     }
 
     public function index()
