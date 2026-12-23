@@ -45,6 +45,13 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     </div>
 </div>
 
+<!-- Avisos da geração do token -->
+<style>
+    .swal2-container.habil-swal { z-index: 20000 !important; }
+    .habil-swal .swal2-popup { font-size: 16px; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
 <script type="text/javascript">
     window.addEventListener('load', function() {
         var urlBase = '<?php echo base_url('habilitacoes') ?>/';
@@ -611,13 +618,19 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $(this).closest('.habil-app-sub').hide();
         });
 
-        function avisarToken(texto) {
-            aposGravar('Token da API gerado e gravado.');
-            if (window.Swal) {
-                Swal.fire({icon: 'success', title: 'Token gerado com sucesso', text: texto, confirmButtonText: 'OK'});
-            } else {
-                alert(texto);
-            }
+        // Resultado da geração do token (tipo: success ou error). Sem o SweetAlert2 (CDN fora do ar), o aviso sai no topo do modal.
+        function avisarToken(tipo, texto) {
+            if (!window.Swal) { alerta(tipo === 'success' ? 'success' : 'danger', texto); return; }
+            // O modal do Bootstrap 3 puxa o foco de volta para ele: sem isto, o Esc fecharia o modal e não o aviso
+            $(document).off('focusin.bs.modal');
+            Swal.fire({
+                icon: tipo,
+                title: tipo === 'success' ? 'Token gerado com sucesso' : 'Não foi possível gerar o token',
+                text: texto,
+                confirmButtonText: 'OK',
+                heightAuto: false,
+                customClass: {container: 'habil-swal'}
+            });
         }
 
         modal.on('click', '.js-app-token', function() {
@@ -627,15 +640,16 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             var form = card.find('.habil-app-form');
             if (!item.instalavel) {
                 // Produto comum: token aleatório gravado direto na habilitação (substitui o anterior na hora)
-                var erro = form.find('.habil-form-erro').text('');
+                form.find('.habil-form-erro').text('');
                 if ($.trim(form.find('input[name="token_api"]').val()) !== '' && !window.confirm('Já existe um token cadastrado para esta unidade. Gerar um novo token substituirá o anterior imediatamente. Deseja continuar?')) { return; }
                 botao.prop('disabled', true);
                 $.post(urlBase + 'gerar_token_api', {id_habilitacao: item.id}, null, 'json')
                     .done(function(r) {
-                        if (!r || !r.ok) { erro.text((r && r.mensagem) || 'Não foi possível gerar o token.'); botao.prop('disabled', false); return; }
-                        avisarToken('O token da API de ' + item.produto + ' foi gerado e gravado nos Dados do APP. O anterior deixou de valer.');
+                        if (!r || !r.ok) { avisarToken('error', (r && r.mensagem) || 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.'); botao.prop('disabled', false); return; }
+                        aposGravar('Token da API gerado e gravado.');
+                        avisarToken('success', 'O token da API de ' + item.produto + ' foi gerado e gravado nos Dados do APP. O anterior deixou de valer.');
                     })
-                    .fail(function(xhr) { erro.text(msgErro(xhr, 'Não foi possível gerar o token.')); botao.prop('disabled', false); });
+                    .fail(function(xhr) { avisarToken('error', msgErro(xhr, 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.')); botao.prop('disabled', false); });
                 return;
             }
             var caixa = card.find('.habil-app-token');
@@ -662,11 +676,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             botao.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Gerando...');
             $.post(urlBase + 'gerar_token_api', {id_habilitacao: item.id, prefixo: prefixo, ip: ip}, null, 'json')
                 .done(function(r) {
-                    if (!r || !r.ok) { erro.text((r && r.mensagem) || 'Não foi possível gerar o token.'); return; }
+                    if (!r || !r.ok) { avisarToken('error', (r && r.mensagem) || 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.'); return; }
                     // O servidor já gravou token, prefixo e IP na habilitação: recarrega os cards
-                    avisarToken('O token da API foi gerado no banco do cliente e gravado nos Dados do APP de ' + item.produto + ' (prefixo ' + r.prefixo + ', IP ' + r.ip + ').');
+                    aposGravar('Token da API gerado e gravado.');
+                    avisarToken('success', 'O token da API foi gerado no banco do cliente e gravado nos Dados do APP de ' + item.produto + ' (prefixo ' + r.prefixo + ', IP ' + r.ip + ').');
                 })
-                .fail(function(xhr) { erro.text(msgErro(xhr, 'Não foi possível gerar o token.')); })
+                .fail(function(xhr) { avisarToken('error', msgErro(xhr, 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.')); })
                 .always(function() { botao.prop('disabled', false).html('<i class="fa fa-key"></i> Gerar token'); });
         });
 
