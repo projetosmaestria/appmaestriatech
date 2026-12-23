@@ -20,7 +20,7 @@ class Permissoes_model extends CI_Model {
         'buscar_prod_venda', 'carregar_historico', 'carregar_produtos', 'carregar_unidades', 'carregar_condicoes',
         'carregar_vencimentos', 'carregar_cursos', 'get_plano_acao', 'busca_sidebar', 'server_side_ativos', 'check_can_apontar',
         'alterar_id_assinatura_ajax', 'verificar_anulacao', 'oauth', 'produtos_cliente', 'salvar_habilitacao', 'alterar_status',
-        'detalhe', 'marcar_lida',
+        'detalhe', 'exportar_apuracao', 'marcar_lida',
     );
 
     // Telas restritas ao grupo admin da empresa (is_admin): não entram no catálogo de permissões dos grupos.

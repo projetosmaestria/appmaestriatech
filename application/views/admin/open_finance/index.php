@@ -16,6 +16,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         <nav class="of-abas">
             <a href="#" class="is-ativa" data-aba="atual"><i class="fa fa-exchange"></i> Comparação atual</a>
             <a href="#" data-aba="erros"><i class="fa fa-exclamation-triangle"></i> Erros <span class="label label-danger" id="of-erros-total" style="display:none"></span></a>
+            <a href="#" data-aba="apuracao" style="display:none"><i class="fa fa-calculator"></i> Apuração</a>
             <?php if ($pode_historico) { ?>
                 <a href="#" data-aba="historico"><i class="fa fa-history"></i> Histórico de apurações</a>
             <?php } ?>
@@ -47,7 +48,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     </select>
                     <button type="button" class="btn btn-default" id="of-atualizar"><i class="fa fa-refresh"></i> Atualizar</button>
                     <?php if ($pode_apurar) { ?>
-                        <button type="button" class="btn btn-primary" id="of-apurar" title="Consulta a TecnoSpeed e as habilitações de novo e grava uma fotografia no histórico"><i class="fa fa-camera"></i> APURADOR</button>
+                        <button type="button" class="btn btn-primary" id="of-apurar" title="Consulta tudo de novo e mostra quantas unidades estão em cada situação, com Excel e PDF"><i class="fa fa-calculator"></i> APURADOR</button>
                     <?php } ?>
                     <?php if ($pode_desligar) { ?>
                         <button type="button" class="btn btn-default" id="of-lote" disabled title="Ver todas as contas sem conexão com o banco e desligar várias de uma vez"><i class="fa fa-power-off"></i> Desligar várias<span></span></button>
@@ -100,6 +101,45 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 <div class="box-footer of-legenda">
                     A TecnoSpeed não devolveu os dados destas unidades na última consulta. Elas não entram na comparação, nos totais nem no
                     APURADOR; quando a consulta voltar a funcionar, a unidade volta sozinha para a comparação.
+                </div>
+            </div>
+        </div>
+
+        <div id="of-aba-apuracao" style="display:none">
+            <div id="of-apuracao-alerta"></div>
+            <div id="of-apuracao-corpo" style="display:none">
+                <div class="of-toolbar of-apuracao-topo">
+                    <div>
+                        <div class="of-nome" id="of-apuracao-titulo"></div>
+                        <div class="of-sub">Clique num cartão para ver só as unidades dele.</div>
+                    </div>
+                    <a class="btn btn-default" id="of-apuracao-excel"><i class="fa fa-file-excel-o text-green"></i> Excel</a>
+                    <a class="btn btn-default" id="of-apuracao-pdf"><i class="fa fa-file-pdf-o text-red"></i> PDF</a>
+                </div>
+                <div class="of-cartoes" id="of-apuracao-cartoes"></div>
+                <div class="box">
+                    <div class="box-header with-border of-toolbar">
+                        <div class="input-group of-busca">
+                            <input type="search" id="of-apuracao-busca" class="form-control" placeholder="Buscar por pagador, CNPJ ou unidade..." autocomplete="off">
+                            <span class="input-group-addon"><i class="fa fa-search"></i></span>
+                        </div>
+                        <span class="of-consultado" id="of-apuracao-totais"></span>
+                    </div>
+                    <div class="box-body table-responsive no-padding">
+                        <table class="table of-tabela">
+                            <thead>
+                                <tr>
+                                    <th>Pagador</th>
+                                    <th style="width:165px">CNPJ</th>
+                                    <th>Unidade</th>
+                                    <th class="text-center" style="width:120px">Pode ativar</th>
+                                    <th class="text-center" style="width:120px">Contas ativas</th>
+                                    <th style="width:230px">Resultado</th>
+                                </tr>
+                            </thead>
+                            <tbody id="of-apuracao-linhas"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -173,6 +213,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .of-kpi span { display: block; color: #777; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
     .of-kpi strong { display: block; font-size: 26px; line-height: 1.2; }
     .of-kpi small { color: #999; }
+    .of-cartoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 0 15px; }
+    .of-apuracao-topo { margin-bottom: 15px; }
+    .of-apuracao-topo > div { margin-right: auto; }
     .of-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .of-busca { flex: 1 1 260px; max-width: 420px; }
     .of-filtro { width: auto; min-width: 170px; max-width: 280px; }
@@ -271,6 +314,14 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             return el('span', 'label ' + (classesSituacao[codigo] || 'label-default'), situacoes[codigo] || codigo);
         }
 
+        // Resultado na aba Apuração (os rótulos vêm do servidor)
+        var classesResultado = {acima: 'label-danger', sem_conta: 'label-warning', pode_mais: 'label-info', em_dia: 'label-success', vencida: 'label-default', erro: 'label-danger'};
+        var coresResultado = {acima: 'text-red', sem_conta: 'text-yellow', pode_mais: 'text-aqua', em_dia: 'text-green', vencida: 'text-muted', erro: 'text-red'};
+        var gruposApuracao = {};
+        function labelResultado(codigo) {
+            return el('span', 'label ' + classesResultado[codigo], gruposApuracao[codigo] ? gruposApuracao[codigo].rotulo : codigo);
+        }
+
         /* ---------------- grid de comparação (atual e apurações) ---------------- */
 
         function celulaNumero(valor, detalhe, classeExtra) {
@@ -356,7 +407,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 if (l.na_tecnospeed && !l.erro) {
                     $contas.append(el('a', 'of-link-contas', l.contas_ativas).attr({href: '#', title: 'Ver as contas do pagador'}));
                 } else {
-                    $contas.text(l.na_tecnospeed ? '–' : '0');
+                    $contas.text(l.na_tecnospeed || l.erro ? '–' : '0');
                 }
                 $tr.append(celulaNumero(l.habilitacoes_ativas, '',
                     $.inArray(l.situacao, ['sobra', 'sem_pagador', 'nao_cadastrado', 'pagador_inativo']) !== -1 ? 'is-aviso' : ''));
@@ -364,7 +415,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 if (l.contas_pendentes > 0) { $contas.append(el('small', '', '+ ' + l.contas_pendentes + (l.contas_pendentes === 1 ? ' pendente' : ' pendentes'))); }
                 $tr.append($contas);
 
-                var $situacao = el('td', 'of-situacao').append(labelSituacao(l.situacao));
+                var $situacao = el('td', 'of-situacao').append(l.resultado ? labelResultado(l.resultado) : labelSituacao(l.situacao));
                 if (l.contas_repetidas > 0) {
                     var unicas = l.contas_ativas - l.contas_repetidas;
                     $situacao.append(el('div', 'of-sub', l.contas_repetidas + (l.contas_repetidas === 1 ? ' cadastro duplicado' : ' cadastros duplicados')
@@ -388,7 +439,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 var texto = $tr.attr('data-busca');
                 var mostrar = termo === '' || texto.indexOf(termo) !== -1 || (porDigitos && texto.indexOf(soDigitos) !== -1);
                 if (mostrar && filtro) {
-                    if (filtro === 'divergencias') { mostrar = l.situacao !== 'ok'; }
+                    // Aba Apuração: cada unidade tem um só resultado
+                    if (l.resultado) { mostrar = filtro === 'pagadores' ? l.na_tecnospeed : l.resultado === filtro; }
+                    else if (filtro === 'divergencias') { mostrar = l.situacao !== 'ok'; }
                     else if (filtro === 'pagadores') { mostrar = l.na_tecnospeed; }
                     else if (filtro === 'repetidas') { mostrar = l.contas_repetidas > 0; }
                     else { mostrar = l.situacao === filtro; }
@@ -765,44 +818,97 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             aplicarFiltro();
         });
 
-        // APURADOR: o servidor consulta tudo de novo e grava; o botão fica travado até a resposta.
+        /* ---------------- abas ---------------- */
+
+        function abrirAba(aba) {
+            $('.of-abas a').removeClass('is-ativa').filter('[data-aba="' + aba + '"]').addClass('is-ativa').show();
+            $.each(['atual', 'erros', 'apuracao', 'historico'], function (i, a) { $('#of-aba-' + a).toggle(aba === a); });
+            if (aba === 'historico' && !historicoCarregado) { carregarHistorico(true); }
+        }
+        $('.of-abas a').on('click', function (e) {
+            e.preventDefault();
+            abrirAba($(this).attr('data-aba'));
+        });
+
+        /* ---------------- aba Apuração ---------------- */
+
+        var $apuracao = $('#of-apuracao-linhas');
+        var filtroApuracao = '';
+
+        function esperarApuracao(texto) {
+            $('#of-apuracao-corpo').hide();
+            $('#of-apuracao-alerta').empty().append(el('div', 'box').append(el('div', 'of-vazio').append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' ' + texto))));
+            abrirAba('apuracao');
+        }
+
+        // dados: apuracao, itens e resumo gravados (de apurar ou de detalhe)
+        function mostrarApuracao(dados) {
+            var a = dados.apuracao;
+            alerta($('#of-apuracao-alerta'));
+            if (a.status !== 'C') {
+                alerta($('#of-apuracao-alerta'), a.status === 'E' ? 'danger' : 'warning', 'Apuração nº ' + a.id + ' de ' + a.iniciada_em + ': '
+                    + (a.status === 'E' ? 'não foi concluída. ' + (a.mensagem || 'Motivo não registrado.') : 'ainda em andamento.'));
+                return;
+            }
+            var r = dados.resumo;
+            gruposApuracao = r.grupos;
+            if (r.aviso) { alerta($('#of-apuracao-alerta'), 'warning', r.aviso); }
+            $('#of-apuracao-titulo').text('Apuração nº ' + a.id + ' · ' + a.iniciada_em + (a.usuario ? ' · ' + a.usuario : ''));
+            $('#of-apuracao-excel').attr('href', urlBase + 'exportar_apuracao/' + a.id + '/excel');
+            $('#of-apuracao-pdf').attr('href', urlBase + 'exportar_apuracao/' + a.id + '/pdf');
+            $('#of-apuracao-totais').text('Pode ativar ' + r.permitidas + ' · ' + r.contas_ativas + ' ativas · ' + r.contas_pendentes + ' pendentes');
+            var $cartoes = $('#of-apuracao-cartoes').empty();
+            function cartao(codigo, rotulo, quantidade, detalhe, cor) {
+                $cartoes.append(el('a', 'of-kpi').attr({href: '#', 'data-resultado': codigo})
+                    .append(el('span', '', rotulo)).append(el('strong', quantidade ? cor : 'text-muted', quantidade)).append(el('small', '', detalhe)));
+            }
+            cartao('', 'Unidades', r.unidades, 'com habilitação de Open Finance', 'text-light-blue');
+            cartao('pagadores', 'Pagadores ativos', r.pagadores_ativos, 'na TecnoSpeed', 'text-light-blue');
+            $.each(r.grupos, function (codigo, g) { cartao(codigo, g.rotulo, g.quantidade, g.detalhe, coresResultado[codigo]); });
+            $apuracao.empty().append(montarLinhas(dados.itens));
+            $('#of-apuracao-busca').val('');
+            filtroApuracao = '';
+            filtrarApuracao();
+            $('#of-apuracao-corpo').show();
+        }
+        function filtrarApuracao() {
+            filtrarTabela($apuracao, $('#of-apuracao-busca').val(), filtroApuracao);
+            $('#of-apuracao-cartoes .of-kpi').each(function () { $(this).toggleClass('is-selecionado', filtroApuracao !== '' && $(this).attr('data-resultado') === filtroApuracao); });
+        }
+        $('#of-apuracao-busca').on('input search', filtrarApuracao);
+        $('#of-apuracao-cartoes').on('click', '.of-kpi', function (e) {
+            e.preventDefault();
+            var codigo = $(this).attr('data-resultado');
+            filtroApuracao = filtroApuracao === codigo ? '' : codigo;
+            filtrarApuracao();
+        });
+
+        // Histórico > Ver detalhes: a mesma aba, com o que foi gravado
+        $(document).on('click', '.of-ver-apuracao', function () {
+            esperarApuracao('Carregando a apuração...');
+            $.ajax({url: urlBase + 'detalhe/' + encodeURIComponent($(this).attr('data-id')), dataType: 'json'})
+                .done(mostrarApuracao)
+                .fail(function (xhr) { alerta($('#of-apuracao-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível abrir a apuração')); });
+        });
+
+        // APURADOR: o servidor consulta tudo de novo, grava e devolve o resultado; o botão fica travado até a resposta.
         var apurando = false;
         $('#of-apurar').on('click', function () {
             if (apurando) { return; }
             apurando = true;
-            var $botao = $(this);
-            var original = $botao.html();
-            $botao.prop('disabled', true).empty().append(el('i', 'fa fa-spinner fa-spin')).append(document.createTextNode(' Apurando...'));
-            $('#of-atualizar').prop('disabled', true);
-            alerta($('#of-alerta'), 'info', 'Apuração em andamento: consultando a TecnoSpeed e as habilitações para gravar a fotografia. Não feche a página.');
+            var $botoes = $('#of-apurar, #of-atualizar').prop('disabled', true);
+            esperarApuracao('Apurando: consultando a TecnoSpeed e as habilitações. Pode levar alguns minutos; não feche a página.');
             $.ajax({url: urlBase + 'apurar', type: 'POST', dataType: 'json', timeout: 200000})
                 .done(function (dados) {
-                    alerta($('#of-alerta'), 'success', dados.msg);
                     mostrarComparacao(dados);
-                    historicoCarregado = false;
+                    mostrarApuracao(dados.resultado);
                 })
-                .fail(function (xhr) {
-                    alerta($('#of-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível concluir a apuração'));
-                    historicoCarregado = false;
-                })
+                .fail(function (xhr) { alerta($('#of-apuracao-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível concluir a apuração')); })
                 .always(function () {
+                    historicoCarregado = false;
                     apurando = false;
-                    $botao.prop('disabled', false).html(original);
-                    $('#of-atualizar').prop('disabled', false);
+                    $botoes.prop('disabled', false);
                 });
-        });
-
-        /* ---------------- abas ---------------- */
-
-        $('.of-abas a').on('click', function (e) {
-            e.preventDefault();
-            var aba = $(this).attr('data-aba');
-            $('.of-abas a').removeClass('is-ativa');
-            $(this).addClass('is-ativa');
-            $('#of-aba-atual').toggle(aba === 'atual');
-            $('#of-aba-erros').toggle(aba === 'erros');
-            $('#of-aba-historico').toggle(aba === 'historico');
-            if (aba === 'historico' && !historicoCarregado) { carregarHistorico(true); }
         });
 
         consultar();
@@ -885,7 +991,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $('#of-historico-atualizar').on('click', function () { carregarHistorico(true); });
         $('#of-historico-mais button').on('click', function () { carregarHistorico(false); });
 
-        /* ---------------- modal: detalhe e comparação ---------------- */
+        /* ---------------- modal: comparação de apurações ---------------- */
 
         var $modal = $('#of-modal');
         function abrirModal(titulo, subtitulo) {
@@ -895,52 +1001,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $modal.modal('show');
             return $('#of-modal-corpo');
         }
-        function resumoApuracao(a) {
-            var $r = el('div', 'of-resumo');
-            var itens = [
-                ['Pagadores ativos', a.pagadores_ativos], ['Unidades/pagadores', a.unidades], ['Pode ativar', a.habilitacoes_ativas],
-                ['Contas ativas', a.contas_ativas], ['Divergências', a.divergencias]
-            ];
-            $.each(itens, function (i, item) {
-                $r.append(el('span').append(document.createTextNode(item[0] + ': ')).append(el('b', '', item[1])));
-            });
-            return $r;
-        }
-
-        $(document).on('click', '.of-ver-apuracao', function () {
-            var id = $(this).attr('data-id');
-            var $corpo = abrirModal('Apuração #' + id, '');
-            $.ajax({url: urlBase + 'detalhe/' + encodeURIComponent(id), dataType: 'json'})
-                .done(function (dados) {
-                    var a = dados.apuracao;
-                    var st = statusApuracao[a.status] || {texto: a.status};
-                    $('#of-modal-subtitulo').text(a.iniciada_em + (a.usuario ? ' · ' + a.usuario : '') + ' · ' + st.texto +
-                        ' · dados gravados no momento da apuração');
-                    $corpo.empty();
-                    if (a.status !== 'C') {
-                        $corpo.append(el('div', 'alert alert-' + (a.status === 'E' ? 'danger' : 'warning'),
-                            a.status === 'E' ? 'Apuração com erro, sem itens gravados: ' + (a.mensagem || 'motivo não registrado.') : 'Apuração ainda em andamento.'));
-                        return;
-                    }
-                    $corpo.append(resumoApuracao(a));
-                    if (a.mensagem) { $corpo.append(el('div', 'alert alert-warning', a.mensagem)); }
-                    var $busca = el('input', 'form-control').attr({type: 'search', placeholder: 'Buscar por pagador, CNPJ ou unidade...'}).css({maxWidth: '360px', marginBottom: '10px'});
-                    var $tbody = el('tbody');
-                    var $tabela = el('table', 'table of-tabela').append(el('thead').append(el('tr')
-                        .append(el('th', '', 'Pagador')).append(el('th', '', 'CNPJ')).append(el('th', '', 'Unidade'))
-                        .append(el('th', 'text-center', 'Pode ativar')).append(el('th', 'text-center', 'Contas ativas')).append(el('th', '', 'Situação')))).append($tbody);
-                    $tbody.append(montarLinhas(dados.itens));
-                    if (!dados.itens.length) {
-                        $tbody.append(el('tr').append(el('td', 'of-vazio', 'A apuração não teve pagadores nem unidades habilitadas.').attr('colspan', 6)));
-                    }
-                    $busca.on('input search', function () { filtrarTabela($tbody, $busca.val(), ''); });
-                    $corpo.append($busca).append(el('div', 'table-responsive').append($tabela));
-                })
-                .fail(function (xhr) {
-                    $('#of-modal-corpo').empty().append(el('div', 'alert alert-danger', mensagemErro(xhr, 'Não foi possível abrir a apuração')));
-                });
-        });
-
         function deParaCelula(l, campo) {
             var base = l[campo + '_base'];
             var atual = l[campo + '_atual'];

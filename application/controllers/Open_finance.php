@@ -4,10 +4,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 /**
  * Open Finance: conferência das habilitações de Open Finance do MaestriaTech com os pagadores e contas ativas na TecnoSpeed
  * (cada CNPJ com habilitação é consultado como pagador),
- * apurações (fotografias gravadas) e histórico.
+ * apurações gravadas e histórico.
  *
  * - index: a tela; a comparação é carregada por consultar() (consulta na hora, só leitura).
- * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela) e grava a fotografia.
+ * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela), grava e devolve o resultado
+ *   para a aba Apuração. exportar_apuracao: a apuração gravada em Excel ou PDF.
  * - repetidas e desligar_repetidas: a mesma conta bancária cadastrada mais de uma vez no pagador (cada cadastro ativo conta
  *   como conta em uso). A primeira confere cada cadastro na TecnoSpeed; a segunda desliga, revoga ou exclui os que sobram.
  * - desligar_pendentes: desliga, uma ou várias de cada vez, as contas que não estão conectadas ao banco (liberam a vaga);
@@ -63,14 +64,7 @@ class Open_finance extends Admin_Controller {
             $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 502);
             return;
         }
-        // Contas da API do portal, para a pessoa reconhecer antes de desligar (só na tela, não vai para a apuração)
-        $this->load->model('open_finance_contas_model', 'of_contas');
-        $daqui = $this->of_contas->hashes();
-        foreach ($linhas as $i => $l) {
-            foreach (isset($l['contas']) && is_array($l['contas']) ? $l['contas'] : array() as $k => $c) {
-                $linhas[$i]['contas'][$k]['api'] = !empty($daqui[$c['hash']]);
-            }
-        }
+        $linhas = $this->marcar_api($linhas);
         $this->responder_json(array(
             'erro' => false,
             'consultado_em' => date('d/m/Y H:i:s'),
@@ -80,7 +74,7 @@ class Open_finance extends Admin_Controller {
         ));
     }
 
-    // Botão APURADOR: nova consulta completa e gravação da fotografia (open_finance_apuracoes e itens).
+    // Botão APURADOR: nova consulta completa e gravação da apuração (open_finance_apuracoes e itens).
     public function apurar()
     {
         if (!$this->exigir_acesso('apurar')) {
@@ -117,7 +111,7 @@ class Open_finance extends Admin_Controller {
         }
 
         try {
-            // Quem deu erro na consulta (aba Erros) fica fora da fotografia, e a apuração registra quem ficou.
+            // Quem deu erro na consulta (aba Erros) fica fora dos totais, e a apuração registra quem ficou e o motivo.
             list($linhas, $erros) = $this->comparacao_atual();
             if (!$linhas) {
                 throw new RuntimeException($erros ? 'Todos os ' . count($erros) . ' CNPJs deram erro na consulta à TecnoSpeed (veja a aba Erros).' : 'Nenhuma unidade com habilitação de Open Finance.');
@@ -131,7 +125,7 @@ class Open_finance extends Admin_Controller {
                 $fora = count($erros) . ' fora da apuração por erro na consulta: ' . implode('; ', $nomes) . '.';
             }
             $resumo = $this->open_finance_model->resumo($linhas);
-            if (!$this->open_finance_model->concluir($id, $linhas, $resumo, $fora)) {
+            if (!$this->open_finance_model->concluir($id, $linhas, $resumo, $fora, $erros)) {
                 throw new RuntimeException('Não foi possível gravar os itens da apuração no banco de dados. Nada foi gravado; tente de novo.');
             }
         } catch (Exception $e) {
@@ -142,8 +136,9 @@ class Open_finance extends Admin_Controller {
             return;
         }
         $this->open_finance_model->destravar();
-        // Devolve também as linhas apuradas: a tela passa a mostrar exatamente o que foi gravado.
-        $this->responder_json(array('erro' => false, 'id' => $id, 'resumo' => $resumo, 'linhas' => $linhas, 'erros' => $erros,
+        // Devolve o resultado gravado (aba Apuração) e as linhas apuradas, que atualizam também a comparação atual.
+        $this->responder_json(array('erro' => false, 'id' => $id, 'resumo' => $resumo, 'linhas' => $this->marcar_api($linhas), 'erros' => $erros,
+            'resultado' => $this->resultado_apuracao($this->open_finance_model->get_apuracao($id)),
             'consultado_em' => date('d/m/Y H:i:s'),
             'msg' => 'Apuração nº ' . $id . ' concluída: ' . count($linhas) . ' unidades/pagadores gravados.' . ($fora !== '' ? ' ' . $fora : '')));
     }
@@ -301,9 +296,11 @@ class Open_finance extends Admin_Controller {
         ));
     }
 
+    // Uma apuração gravada, para a aba Apuração
     public function detalhe($id = null)
     {
-        if (!$this->exigir_acesso('historico')) {
+        if (!$this->pode_ver_apuracao()) {
+            $this->exigir_acesso('historico');
             return;
         }
         $apuracao = $this->open_finance_model->get_apuracao((int) $id);
@@ -311,11 +308,36 @@ class Open_finance extends Admin_Controller {
             $this->responder_json(array('erro' => true, 'msg' => 'Apuração não encontrada.'), 404);
             return;
         }
-        $this->responder_json(array(
-            'erro' => false,
-            'apuracao' => $this->apuracao_json($apuracao),
-            'itens' => $apuracao->status === 'C' ? $this->open_finance_model->itens($apuracao->id) : array(),
-        ));
+        $this->responder_json(array('erro' => false) + $this->resultado_apuracao($apuracao));
+    }
+
+    // Apuração concluída em arquivo: exportar_apuracao/<id>/excel ou /pdf
+    public function exportar_apuracao($id = null, $formato = '')
+    {
+        $erro = '';
+        $apuracao = null;
+        if (!$this->pode_ver_apuracao()) {
+            $erro = 'Você não tem permissão para exportar a apuração do Open Finance.';
+        } elseif (!in_array($formato, array('excel', 'pdf'), true) || !($apuracao = $this->open_finance_model->get_apuracao((int) $id)) || $apuracao->status !== 'C') {
+            $erro = 'Apuração não encontrada ou não concluída.';
+        }
+        if ($erro !== '') {
+            $this->session->set_flashdata('message', show_alert_error($erro));
+            redirect('open_finance', 'refresh');
+            return;
+        }
+        session_write_close();
+        @set_time_limit(self::TEMPO_LIMITE_SEG);
+        $this->load->library('open_finance_relatorio');
+        $dados = $this->resultado_apuracao($apuracao);
+        $excel = $formato === 'excel';
+        $conteudo = $excel ? $this->open_finance_relatorio->excel($dados) : $this->open_finance_relatorio->pdf($dados);
+        $this->output
+            ->set_content_type($excel ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', '')
+            ->set_header('Content-Disposition: attachment; filename="apuracao_open_finance_' . (int) $apuracao->id . ($excel ? '.xlsx' : '.pdf') . '"')
+            ->set_header('Cache-Control: private, no-store')
+            ->set_header('X-Content-Type-Options: nosniff')
+            ->set_output($conteudo);
     }
 
     public function comparar()
@@ -387,6 +409,32 @@ class Open_finance extends Admin_Controller {
             }
         }
         return array($linhas, $erros);
+    }
+
+    // Contas da API do portal, para a pessoa reconhecer antes de desligar (só na tela, não vai para a apuração)
+    private function marcar_api($linhas)
+    {
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $daqui = $this->of_contas->hashes();
+        foreach ($linhas as $i => $l) {
+            foreach ($l['contas'] as $k => $c) {
+                $linhas[$i]['contas'][$k]['api'] = !empty($daqui[$c['hash']]);
+            }
+        }
+        return $linhas;
+    }
+
+    // array(apuracao, itens, resumo) do que foi gravado; sem itens se não foi concluída
+    private function resultado_apuracao($apuracao)
+    {
+        return array('apuracao' => $this->apuracao_json($apuracao))
+            + ($apuracao->status === 'C' ? $this->open_finance_model->dados_apuracao($apuracao) : array('itens' => array(), 'resumo' => null));
+    }
+
+    // Quem apura vê e exporta o resultado, mesmo sem a permissão do histórico
+    private function pode_ver_apuracao()
+    {
+        return $this->da_xkey() && ($this->ion_auth->has_permissao('open_finance', 'historico') || $this->ion_auth->has_permissao('open_finance', 'apurar'));
     }
 
     private function apuracao_json($a)

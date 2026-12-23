@@ -3,7 +3,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 
 /**
  * Tela Open Finance: comparação das habilitações de Open Finance do MaestriaTech com os pagadores e as contas ativas
- * na TecnoSpeed, e as apurações (fotografias gravadas em open_finance_apuracoes / open_finance_apuracoes_itens).
+ * na TecnoSpeed, e as apurações (gravadas em open_finance_apuracoes / open_finance_apuracoes_itens).
  * A consulta parte das unidades com habilitação (pelo CNPJ): cada CNPJ é consultado como pagador na TecnoSpeed.
  *
  * Habilitação de Open Finance = habilitacoes_produto do produto ID_PRODUTO_OPEN_FINANCE; a quantidade do módulo
@@ -38,6 +38,16 @@ class Open_finance_model extends CI_Model {
         'sem_unidade' => 'Pagador sem unidade',
         'sem_habilitacao' => 'Unidade sem habilitação',
         'sem_pagador' => 'Habilitada sem pagador ativo',
+    );
+
+    // Resultado de cada unidade na apuração (cartões da aba Apuração, Excel e PDF): cada unidade entra em um só.
+    private $resultados = array(
+        'acima' => array('Contas acima do permitido', 'mais contas ativas do que pode ativar'),
+        'sem_conta' => array('Pagando sem nenhuma conta ativa', 'com habilitação vigente e nenhuma conta ativa'),
+        'pode_mais' => array('Ainda podem ativar mais', 'já têm conta ativa e sobra quantidade'),
+        'em_dia' => array('Usando tudo o que contrataram', 'contas ativas = pode ativar'),
+        'vencida' => array('Sem habilitação vigente', 'vencida ou bloqueada, sem conta ativa'),
+        'erro' => array('De fora por erro na consulta', 'a TecnoSpeed não respondeu'),
     );
 
     private function empresa_id()
@@ -282,9 +292,10 @@ class Open_finance_model extends CI_Model {
 
     /**
      * Grava os itens e conclui a apuração numa transação: ou entram todos os itens e a apuração fica concluída,
-     * ou nada entra (e quem chamou marca o erro). $mensagem: quem ficou de fora por erro na consulta.
+     * ou nada entra (e quem chamou marca o erro). $mensagem: quem ficou de fora por erro na consulta; $erros: as linhas
+     * deles, gravadas com a situação 'erro' e o motivo em contas ({"erro": "..."}), fora dos totais e das comparações.
      */
-    public function concluir($id_apuracao, $linhas, $resumo, $mensagem = '')
+    public function concluir($id_apuracao, $linhas, $resumo, $mensagem = '', $erros = array())
     {
         $itens = array();
         foreach ($linhas as $l) {
@@ -307,6 +318,24 @@ class Open_finance_model extends CI_Model {
                 'contas_ativas' => (int) $l['contas_ativas'],
                 'situacao' => $l['situacao'],
                 'contas' => $contas ? json_encode($contas) : null,
+            );
+        }
+
+        foreach ($erros as $l) {
+            $itens[] = array(
+                'apuracao_id' => (int) $id_apuracao,
+                'documento' => $l['documento'],
+                'pagador' => null,
+                'unidade_id' => $l['unidade_id'],
+                'unidade' => $l['unidade'] !== '' ? mb_substr($l['unidade'], 0, 500, 'UTF-8') : null,
+                'unidades_qtd' => (int) $l['unidades_qtd'],
+                'habilitacoes_registros' => (int) $l['habilitacoes_registros'],
+                'habilitacoes_total' => (int) $l['habilitacoes_total'],
+                'habilitacoes_ativas' => (int) $l['habilitacoes_ativas'],
+                'contas_total' => 0,
+                'contas_ativas' => 0,
+                'situacao' => 'erro',
+                'contas' => json_encode(array('erro' => mb_substr($l['erro'], 0, 1000, 'UTF-8'))),
             );
         }
 
@@ -367,8 +396,12 @@ class Open_finance_model extends CI_Model {
             ->row();
     }
 
-    public function itens($id_apuracao)
+    // $com_erros: também as unidades que ficaram de fora por erro na consulta (com o motivo em erro)
+    public function itens($id_apuracao, $com_erros = false)
     {
+        if (!$com_erros) {
+            $this->db->where('situacao <>', 'erro');
+        }
         $itens = $this->db->select('documento, pagador, unidade_id, unidade, unidades_qtd, habilitacoes_registros, habilitacoes_total,
                 habilitacoes_ativas, contas_total, contas_ativas, situacao, contas')
             ->where('apuracao_id', (int) $id_apuracao)
@@ -377,7 +410,8 @@ class Open_finance_model extends CI_Model {
             ->result_array();
         foreach ($itens as $i => $item) {
             $contas = $item['contas'] !== null ? json_decode($item['contas'], true) : array();
-            $itens[$i]['contas'] = is_array($contas) ? $contas : array();
+            $itens[$i]['erro'] = $item['situacao'] === 'erro' ? (isset($contas['erro']) ? (string) $contas['erro'] : 'Erro na consulta.') : '';
+            $itens[$i]['contas'] = is_array($contas) && $item['situacao'] !== 'erro' ? $contas : array();
             $itens[$i]['na_tecnospeed'] = $item['pagador'] !== null;
             $itens[$i]['pagador'] = (string) $item['pagador'];
             $itens[$i]['unidade'] = (string) $item['unidade'];
@@ -387,6 +421,61 @@ class Open_finance_model extends CI_Model {
             }
         }
         return $itens;
+    }
+
+    /**
+     * Uma apuração concluída para a aba Apuração, o Excel e o PDF, só com o que foi gravado: array(itens (com resultado e
+     * contas_pendentes), resumo (unidades, pagadores_ativos, totais de contas, aviso e grupos => [rotulo, detalhe, quantidade])).
+     */
+    public function dados_apuracao($apuracao)
+    {
+        $itens = $this->itens($apuracao->id, true);
+        $resumo = array('unidades' => count($itens), 'pagadores_ativos' => 0, 'permitidas' => 0, 'contas_ativas' => 0, 'contas_pendentes' => 0, 'aviso' => '', 'grupos' => array());
+        foreach ($this->resultados as $codigo => $r) {
+            $resumo['grupos'][$codigo] = array('rotulo' => $r[0], 'detalhe' => $r[1], 'quantidade' => 0);
+        }
+        foreach ($itens as $k => $i) {
+            $itens[$k]['resultado'] = $this->resultado($i);
+            $itens[$k]['contas_pendentes'] = $this->pendentes_gravadas($i['contas']);
+            $resumo['grupos'][$itens[$k]['resultado']]['quantidade']++;
+            $resumo['pagadores_ativos'] += $i['na_tecnospeed'] ? 1 : 0;
+            $resumo['permitidas'] += $i['habilitacoes_ativas'];
+            $resumo['contas_ativas'] += $i['contas_ativas'];
+            $resumo['contas_pendentes'] += $itens[$k]['contas_pendentes'];
+        }
+        // Apurações antigas não gravavam as unidades com erro, só o texto
+        if (!$resumo['grupos']['erro']['quantidade'] && $apuracao->mensagem) {
+            $resumo['aviso'] = (string) $apuracao->mensagem;
+        }
+        return array('itens' => $itens, 'resumo' => $resumo);
+    }
+
+    private function resultado($i)
+    {
+        if ($i['situacao'] === 'erro') {
+            return 'erro';
+        }
+        if ($i['contas_ativas'] > $i['habilitacoes_ativas']) {
+            return 'acima';
+        }
+        if ($i['habilitacoes_ativas'] === 0) {
+            return 'vencida';
+        }
+        if ($i['contas_ativas'] === 0) {
+            return 'sem_conta';
+        }
+        return $i['contas_ativas'] < $i['habilitacoes_ativas'] ? 'pode_mais' : 'em_dia';
+    }
+
+    // Contas bancárias pendentes entre as gravadas (as apurações antigas não têm o estado: zero)
+    private function pendentes_gravadas($contas)
+    {
+        $this->load->library('tecnospeed_open_finance');
+        foreach ($contas as $k => $c) {
+            $contas[$k]['estado'] = isset($c['estado']) ? $c['estado'] : ($c['ativa'] ? 'ativa' : 'desligada');
+            $contas[$k]['ligada'] = $contas[$k]['estado'] !== 'desligada';
+        }
+        return Tecnospeed_open_finance::contar_pendentes(Tecnospeed_open_finance::marcar_repetidas($contas));
     }
 
     /**
