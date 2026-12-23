@@ -1484,7 +1484,7 @@ defined('BASEPATH') or exit('No direct script access allowed');
             $.getJSON(baseUrl + 'novidades/detalhe/' + parseInt($(this).data('id'), 10)).done(function(res) {
                 if (res && res.ok) { window.mostrarNovidade(res.novidade, {}); }
             }).fail(function() {
-                window.alert('Esta novidade não está mais disponível.');
+                avisoSwal('Esta novidade não está mais disponível.');
             });
         });
 

@@ -509,10 +509,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
       $('.overlay').hide();
     });
 
-    $('#att-new-event').click(function (e) {
-      alert("teste");
-    });
-
     $('#add-new-agenda').click(function (e) {
       e.preventDefault();
 

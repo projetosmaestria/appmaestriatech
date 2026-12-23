@@ -19,7 +19,7 @@ $(document).ready(function(){
 
 			      	if(result.erro == true) {
 		      			$('html, body').css("cursor", "auto");
-			      		alert(result.data);
+			      		avisoSwal(result.data, 'error');
 			      		return false;
 			      	} else {
 			      		var tarefa = result.data.tarefa;
@@ -242,7 +242,7 @@ $(document).ready(function(){
 			      			$('html, body').css("cursor", "auto");
 			      			tarefa_dragged.sortable('cancel');
 			      			atualizar_contadores_colunas();
-				      		alert(result.data);
+				      		avisoSwal(result.data, 'error');
 				      		return false;
 				      	} else {
 
@@ -252,7 +252,7 @@ $(document).ready(function(){
 	      				$('html, body').css("cursor", "auto");
 	      				tarefa_dragged.sortable('cancel');
 	      				atualizar_contadores_colunas();
-	      				alert("Houve um problema ao tentar alterar o status da tarefa.");
+	      				avisoSwal("Houve um problema ao tentar alterar o status da tarefa.", 'error');
 			      		return false;
 	      			}
 			    }

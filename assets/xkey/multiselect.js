@@ -62,7 +62,7 @@
     var rows = table.rows({selected:  true});
     var num = rows.count();
     if(num == 0) {
-      alert("Selecione algum item para exportar!");
+      avisoSwal("Selecione algum item para exportar!");
       return false;
     }
     var data = rows.data();

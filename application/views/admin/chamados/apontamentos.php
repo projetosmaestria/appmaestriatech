@@ -513,7 +513,7 @@ foreach ($resumo['usuarios'] as $usuario) {
                     button.disabled = true;
                     button.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Gerando...';
                     gerar(button.getAttribute('data-formato')).catch(function() {
-                        alert('Não foi possível gerar o arquivo. Verifique a conexão com a internet e tente novamente.');
+                        avisoSwal('Não foi possível gerar o arquivo. Verifique a conexão com a internet e tente novamente.', 'error');
                     }).then(function() {
                         button.disabled = false;
                         button.innerHTML = texto;
@@ -525,7 +525,7 @@ foreach ($resumo['usuarios'] as $usuario) {
         aoClicarExportar('.js-exportar-tabela', function(formato) {
             var sel = selecaoTabela();
             if (!sel.linhas.length) {
-                alert('Nenhuma linha na tabela para exportar.');
+                avisoSwal('Nenhuma linha na tabela para exportar.');
                 return Promise.resolve();
             }
             return exportarTabela[formato](sel);

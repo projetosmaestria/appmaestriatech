@@ -413,7 +413,7 @@
             $("#grafico1").html(result.data.grafico1);
             $("#grafico2").html(result.data.grafico2);
           } else {
-            alert(result.msg);
+            avisoSwal(result.msg, 'error');
           }
         }
       });

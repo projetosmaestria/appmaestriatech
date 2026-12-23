@@ -336,7 +336,7 @@ $campo_data = function ($valor) {
             if (!$.trim($('#titulo').val()) || !$.trim($('#conteudo').val()) || !inicio || !fim || fim <= inicio || total > MAX) {
                 e.preventDefault();
                 atualizarResumo();
-                window.alert(total > MAX ? 'Limite de ' + MAX + ' imagens por novidade.' : 'Preencha título, texto e um período com o fim depois do início.');
+                avisoSwal(total > MAX ? 'Limite de ' + MAX + ' imagens por novidade.' : 'Preencha título, texto e um período com o fim depois do início.');
                 return;
             }
             $('#btn-salvar-novidade').prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Salvando...');

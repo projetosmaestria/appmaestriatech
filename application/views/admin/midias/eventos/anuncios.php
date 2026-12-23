@@ -66,7 +66,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $(".btn_add_anuncio").click(function() {
           var fb_id = $("#fb_id").val().trim();
           if(fb_id == "") {
-            alert("Digite um facebook id.");
+            avisoSwal("Digite um facebook id.");
             return false;
           } else {
             if($("#ul-anuncio-"+fb_id).length) {

@@ -346,7 +346,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
           var rows = table.rows({selected:  true});
           var num = rows.count();
           if(num == 0) {
-            alert("Selecione algum contato para a ação desejada!");
+            avisoSwal("Selecione algum contato para a ação desejada!");
             return false;
           }
           var data = rows.data();

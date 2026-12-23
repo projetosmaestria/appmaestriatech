@@ -176,8 +176,8 @@ $erro = function ($campo) {
             var item = $(this).closest('li');
             if (!window.confirm('Remover este anexo do e-mail?')) { return; }
             $.post('<?php echo base_url('produtos/remover_anexo') ?>', {id: item.data('id')}).done(function(res) {
-                if (res && res.ok) { item.remove(); } else { alert((res && res.mensagem) || 'Não foi possível remover o anexo.'); }
-            }).fail(function() { alert('Não foi possível remover o anexo.'); });
+                if (res && res.ok) { item.remove(); } else { avisoSwal((res && res.mensagem) || 'Não foi possível remover o anexo.', 'error'); }
+            }).fail(function() { avisoSwal('Não foi possível remover o anexo.', 'error'); });
         });
     });
 </script>

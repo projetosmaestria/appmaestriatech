@@ -19,7 +19,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         <script src="<?php echo base_url('assets/xkey/moment.min.js'); ?>"></script>
         <script src="<?php echo base_url('assets/xkey/pt-br.js'); ?>"></script>
         <script src="<?php echo base_url($plugins_dir . '/datetimepicker/build/js/bootstrap-datetimepicker.min.js'); ?>"></script>
-        <script src="<?php echo base_url('assets/xkey/funcoes.js?v=4.5'); ?>"></script>
+        <script src="<?php echo base_url('assets/xkey/funcoes.js?v=4.6'); ?>"></script>
         <script src="<?php echo base_url('assets/xkey/tag_select.js?v=' . (file_exists(FCPATH . 'assets/xkey/tag_select.js') ? filemtime(FCPATH . 'assets/xkey/tag_select.js') : '1')); ?>"></script>
         <script src="<?php echo base_url($frameworks_dir . '/jquery-ui/jquery-ui.min.js'); ?>"></script>
         <script src="<?php echo base_url($frameworks_dir . '/bootstrap/js/bootstrap.min.js'); ?>"></script>
@@ -78,7 +78,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 <?php endif; ?>
 
 <?php if ($this->router->fetch_class() == 'kanban'): ?>
-    <script src="<?php echo base_url('assets/xkey/kanban.js?v=1.2'); ?>"></script>
+    <script src="<?php echo base_url('assets/xkey/kanban.js?v=1.3'); ?>"></script>
     <script type="text/javascript" src="<?php echo base_url($plugins_dir . '/fileinput/fileinput.min.js'); ?>"></script> 
     <script type="text/javascript" src="<?php echo base_url($plugins_dir . '/fileinput/pt-BR.js'); ?>"></script> 
     <script type="text/javascript" src="<?php echo base_url($plugins_dir . '/fileinput/sortable.min.js'); ?>"></script> 
@@ -125,15 +125,22 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     $this->router->fetch_class() == 'comissoes' ||
     $this->router->fetch_class() == 'plano_acao' && $this->router->fetch_method() == 'index'
     ): ?>
-        <script type="text/javascript" src="<?php echo base_url('assets/xkey/multiselect.js'); ?>"></script>
+        <script type="text/javascript" src="<?php echo base_url('assets/xkey/multiselect.js?v=0.2'); ?>"></script>
 <?php endif; ?>
 
         <script src="<?php echo base_url($frameworks_dir . '/adminlte/js/adminlte.min.js'); ?>"></script>
         <script src="<?php echo base_url($frameworks_dir . '/domprojects/js/dp.min.js'); ?>"></script>
 
-<?php if (in_array(strtolower($this->router->fetch_class()), array('treinamentos', 'treinamentos_admin', 'mensagens'))): ?>
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
+        <!-- Avisos do sistema: avisoSwal() em assets/xkey/avisos.js -->
+        <style>
+            .swal2-container.aviso-swal { z-index: 20000 !important; }
+            .aviso-swal .swal2-popup { font-size: 16px; }
+            .aviso-swal .swal2-html-container { white-space: pre-line; overflow-wrap: anywhere; }
+        </style>
         <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+        <script src="<?php echo base_url('assets/xkey/avisos.js?v=' . (file_exists(FCPATH . 'assets/xkey/avisos.js') ? filemtime(FCPATH . 'assets/xkey/avisos.js') : '1')); ?>"></script>
+<?php if (in_array(strtolower($this->router->fetch_class()), array('treinamentos', 'treinamentos_admin', 'mensagens'))): ?>
         <script src="<?php echo base_url('assets/xkey/treinamentos.js?v=' . (file_exists(FCPATH . 'assets/xkey/treinamentos.js') ? filemtime(FCPATH . 'assets/xkey/treinamentos.js') : time())); ?>"></script>
 <?php endif; ?>
         

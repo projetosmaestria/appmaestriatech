@@ -362,7 +362,7 @@ function remove_seguimento_confirm(seguimento) {
 $(".btn_add_user").click(function() {
   var user_id = $(".singleInputDynamic").val();
   if(user_id == "") {
-    alert("Selecione um usuário.");
+    avisoSwal("Selecione um usuário.");
     return false;
   } else {
     if($("#ul-user-"+user_id).length) {
@@ -938,7 +938,7 @@ $("#form-create_app_turmas .adiciona-dia").click(function(){
         }, "html");
         return false;
     } else {
-        alert("Selecione primeiramente uma unidade.");
+        avisoSwal("Selecione primeiramente uma unidade.");
         return false;
     }
 });
@@ -972,7 +972,7 @@ $("#form-edit_app_turmas .adiciona-dia").click(function(){
         }, "html");
         return false;
     } else {
-        alert("Selecione primeiramente uma unidade.");
+        avisoSwal("Selecione primeiramente uma unidade.");
         return false;
     }
 });
@@ -996,7 +996,7 @@ function remove_user_turma(user_id) {
 $(".btn_add_user_turma").click(function() {
   var user_id = $(".singleInputDynamic").val();
   if(user_id == "") {
-    alert("Selecione um usuário.");
+    avisoSwal("Selecione um usuário.");
     return false;
   } else {
     if($("#ul-user-"+user_id).length) {
@@ -1799,7 +1799,7 @@ $('.condicao').change(function() {
           $('#condicao_hidden-'+item_funcao.val()).remove(); 
           $('#condicao_hidden_order-'+item_funcao.val()).remove(); 
           $('.condicao').removeAttr('checked');
-          alert(result.msg);
+          avisoSwal(result.msg, 'error');
         }
         $('.vencimentos').find('.loading').hide(); 
         return true;
@@ -2200,10 +2200,10 @@ function buscar_receita(btn) {
           $("#fantasia").val(result.fantasia);
           $("input[name='data_fundacao']").val(result.abertura);
         } else {
-          alert(result.message);
+          avisoSwal(result.message, 'error');
         }
       } catch (e) {
-        alert('Permitida apenas 3 buscas por minuto. Aguarde e tente novamente.');
+        avisoSwal('Permitida apenas 3 buscas por minuto. Aguarde e tente novamente.');
       }
 
       $(btn).attr('disabled', false);
@@ -2284,7 +2284,7 @@ $('.btn-avancar-oportunidade').on( 'click', function () {
 
     if(step == 2) {
       if($("#inputs_prods_hidden").html() == "") {
-        alert("Adicione os produtos primeiramente.");
+        avisoSwal("Adicione os produtos primeiramente.");
         return;
       }
 
@@ -2426,17 +2426,17 @@ $('.btn-voltar-oportunidade').on( 'click', function (event) {
 $(".add-to-oportunidade").click(function() {
 
     if($("#codigo_produto").val() == "") {
-      alert("Selecione um produto.");
+      avisoSwal("Selecione um produto.");
       return;
     }
 
     if( Number.isInteger(parseInt($("#qtd_produto").val())) == false || parseInt($("#qtd_produto").val()) <= 0 ) {
-      alert("A quantidade não pode ser 0.");
+      avisoSwal("A quantidade não pode ser 0.");
       return;
     }
 
     if($("#vlr_unit_produto").val() == "") {
-      alert("O valor unitário não pode ser 0.");
+      avisoSwal("O valor unitário não pode ser 0.");
       return;
     }
 
@@ -2532,7 +2532,7 @@ $('#lead').on( 'blur', function () {
       
       if(find == false) {
         $("#lead").val('');
-        alert("Lead não encontrado.");
+        avisoSwal("Lead não encontrado.");
       }
     }
 });
@@ -2553,7 +2553,7 @@ $('#codigo_produto').on( 'blur', function () {
       
       if(find == false) {
         $("#codigo_produto").val('');
-        alert("Produto não encontrado.");
+        avisoSwal("Produto não encontrado.");
       }
     }
 });
@@ -2713,17 +2713,17 @@ $("#form-parametros .adiciona-percentual").click(function(){
   var ultimo_valor_perc_comis = parseFloat($( "input[name*='percentual_comissao']" ).last().val());
 
   if(isNaN(ultimo_valor_perc_lucr_de) || (parseInt(ultimo_valor_perc_lucr_de) <= 0 && !isFloat(ultimo_valor_perc_lucr_de))) {
-      alert("Preencha corretamente os campos já existentes. (Números inteiros ou decimais)");
+      avisoSwal("Preencha corretamente os campos já existentes. (Números inteiros ou decimais)");
       return false;
   }
 
   if(isNaN(ultimo_valor_perc_lucr_ate) || (parseInt(ultimo_valor_perc_lucr_ate) <= 0 && !isFloat(ultimo_valor_perc_lucr_ate))) {
-      alert("Preencha corretamente os campos já existentes. (Números inteiros ou decimais)");
+      avisoSwal("Preencha corretamente os campos já existentes. (Números inteiros ou decimais)");
       return false;
   }
 
   if(isNaN(ultimo_valor_perc_comis) || (parseInt(ultimo_valor_perc_comis) <= 0 && !isFloat(ultimo_valor_perc_comis))) {
-      alert("Preencha corretamente os campos já existentes. (Números inteiros ou decimais)");
+      avisoSwal("Preencha corretamente os campos já existentes. (Números inteiros ou decimais)");
       return false;
   }
 
@@ -2786,7 +2786,7 @@ function editarIdAssinaturaIugu(orc_id) {
   var assinatura_id_base = $('#assinatura_id_base').val();
 
   if(iugu_id == "") {
-    alert("Preencha um id iugu para salvar!");
+    avisoSwal("Preencha um id iugu para salvar!");
     return false;
   }
 
@@ -2802,7 +2802,7 @@ function editarIdAssinaturaIugu(orc_id) {
       var result = $.parseJSON(data);
 
       if(result.erro) {
-        alert(result.msg);
+        avisoSwal(result.msg, 'error');
         $(".assinaturaIdClass").html("<b>"+assinatura_id_base+"</b>"+
           "<a href='#' class='btn btn-tool' title='Editar ID assinatura' alt='Editar ID assinatura' onclick='openEditarIdAssinaturaIugu(\""+assinatura_id_base+"\", \""+orc_id+"\")'>"+
               "<i class='fa fa-pencil'></i>"+
