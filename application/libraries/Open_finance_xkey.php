@@ -919,7 +919,7 @@ class Open_finance_xkey {
         }
         $this->CI->of_contas->alterar($aqui->id, $campos);
         $this->log()->registrar(array('acao' => 'Conta desligada', 'unidade_id' => (int) $aqui->unidade_id, 'conta_id' => (int) $aqui->id, 'documento' => $pagador,
-            'mensagem' => 'Conta ' . $como . ' na TecnoSpeed pela tela Conferência Open Finance e inativa no MaestriaTech: não ocupa mais vaga.', 'detalhe' => array('hash' => $c['hash'])));
+            'mensagem' => 'Conta ' . $como . ' na TecnoSpeed pela tela Gestão Open Finance e inativa no MaestriaTech: não ocupa mais vaga.', 'detalhe' => array('hash' => $c['hash'])));
     }
 
     /**

@@ -27,7 +27,7 @@ as contas ligadas pelo ERP também ocupam vaga.
 Ocupam vaga a conta conectada e a **pendente** (aguardando a autorização, em validação no banco ou com falha na conexão):
 com 3 contratadas, 1 ativa e 2 pendentes, a próxima é recusada com 409 até uma das pendentes ser revogada. A revogada e a
 desligada não ocupam vaga, e a mesma conta bancária cadastrada mais de uma vez pelo ERP conta uma vez só. Pendente do ERP
-que não vai mais ser usada: a equipe da MaestriaTech desliga em Conferência Open Finance > contas do pagador > Desligar.
+que não vai mais ser usada: a equipe da MaestriaTech desliga em Gestão Open Finance > contas do pagador > Desligar.
 
 O MaestriaTech ERP confere a mesma licença antes de ligar uma conta (Contas movimento > Open Finance): consulta
 `POST maestriaerp_app/open_finance_licenca` (`cnpj` = CNPJ da empresa com o MaestriaTech ERP habilitado, `titular` = CNPJ da
@@ -208,7 +208,7 @@ liberar a vaga.
 
 ## Log (o que aconteceu em cada chamada)
 
-Tela do extrato do endpoint (`extrato_bancario`, menu Extrato bancário) > aba **Logs**, só para admin e os grupos
+Tela do extrato do endpoint (`extrato_bancario`, menu Extrato Open Finance) > aba **Logs**, só para admin e os grupos
 da equipe da MaestriaTech (suporte, desenvolvedor, financeiro, supervisor); o cliente vê só o extrato. Tabela
 `open_finance_logs` (`sql/2026-12-15_open_finance_logs.sql`), gravada por `libraries/Open_finance_log.php`:
 
@@ -234,14 +234,14 @@ Todo accountHash que a TecnoSpeed devolveu ou que foi encontrado para uma conta 
   cadastro com a conexão ativa ou, sem ela, o que ainda espera o consentimento com link. Só cadastra quando não há nada.
 - **Cadastro repetido pela API** de conta ainda não liberada: confere (no máximo a cada 30 minutos) se outro cadastro tem
   a conexão ativa e troca o hash; a conta passa a liberada e o extrato vem no próximo horário automático.
-- **Correção pela equipe**: Extrato bancário > **Corrigir hash** (só admin e equipe da MaestriaTech): lista os
+- **Correção pela equipe**: Extrato Open Finance > **Corrigir hash** (só admin e equipe da MaestriaTech): lista os
   hashes conhecidos, "Procurar na TecnoSpeed e corrigir" ou "Usar este hash" (conferido na TecnoSpeed: precisa ser da
   mesma conta bancária do titular e não estar em outra conta). Cada correção fica na aba Logs ("Hash corrigido").
 
 ## Caixa: operação da conta
 
 A Caixa (banco 104) identifica a conta pela operação junto com o número (`accountType` na TecnoSpeed). Sem ela, o link
-do conector mostra "Não foi possível carregar os dados da conta". A equipe corrige em Extrato bancário > Corrigir hash >
+do conector mostra "Não foi possível carregar os dados da conta". A equipe corrige em Extrato Open Finance > Corrigir hash >
 "Gravar operação e gerar link novo": `PUT /account/{hash}` com o `accountType` (mesmo hash, sem outro cadastro) e o link
 novo do conector para o titular autorizar. Toda ação da tela do extrato (abrir, consultar, exportar, log, hashes,
 correção e operação) fica na Auditoria com o usuário; as correções pedem confirmação.

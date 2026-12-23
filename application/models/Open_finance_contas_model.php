@@ -295,7 +295,7 @@ class Open_finance_contas_model extends CI_Model {
     // grupos-padrão das Mensagens): administradores, desenvolvedores, financeiro, supervisores e suporte.
     const GRUPOS_EQUIPE = array('admin', 'desenvolv', 'financ', 'supervis', 'suport');
 
-    /** Acesso ao menu Extrato bancário: admin, grupo da equipe (GRUPOS_EQUIPE) ou usuário de unidade com a habilitação vigente. */
+    /** Acesso ao menu Extrato Open Finance: admin, grupo da equipe (GRUPOS_EQUIPE) ou usuário de unidade com a habilitação vigente. */
     public function pode_acessar($user_id, $is_admin = false)
     {
         return $this->ve_todas($user_id, $is_admin) || $this->usuario_habilitado($user_id);
@@ -338,7 +338,7 @@ class Open_finance_contas_model extends CI_Model {
 
     /**
      * O usuário tem o Open Finance: alguma unidade a que ele está vinculado (user_unidade) é de um grupo com a habilitação
-     * vigente do produto SAX - OpenFinance (Habilitações > Produtos). É o que libera o menu lateral Extrato bancário.
+     * vigente do produto SAX - OpenFinance (Habilitações > Produtos). É o que libera o menu lateral Extrato Open Finance.
      */
     public function usuario_habilitado($user_id)
     {
