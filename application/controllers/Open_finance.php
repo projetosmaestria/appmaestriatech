@@ -9,8 +9,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  * - index: a tela; a comparação é carregada por consultar() (consulta na hora, só leitura).
  * - apurar: o botão APURADOR. Consulta tudo de novo (não usa o que está na tela) e grava a fotografia.
  * - repetidas e desligar_repetidas: a mesma conta bancária cadastrada mais de uma vez no pagador (cada cadastro ativo conta
- *   como conta em uso). A primeira confere cada cadastro na TecnoSpeed; a segunda desliga o extrato dos que sobram.
- * - desligar_pendentes: desliga, uma ou várias de cada vez, as contas que não estão conectadas ao banco (liberam a vaga).
+ *   como conta em uso). A primeira confere cada cadastro na TecnoSpeed; a segunda desliga, revoga ou exclui os que sobram.
+ * - desligar_pendentes: desliga, uma ou várias de cada vez, as contas que não estão conectadas ao banco (liberam a vaga);
+ *   com excluir=1, apaga o cadastro das que a TecnoSpeed não deixa desligar.
  * - historico, detalhe e comparar: só os dados gravados nas apurações (nada da TecnoSpeed nem das habilitações atuais).
  *
  * Integração com a TecnoSpeed em libraries/Tecnospeed_open_finance.php; regras e gravação em models/Open_finance_model.php.
@@ -61,6 +62,14 @@ class Open_finance extends Admin_Controller {
         } catch (RuntimeException $e) {
             $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), 502);
             return;
+        }
+        // Contas da API do portal, para a pessoa reconhecer antes de desligar (só na tela, não vai para a apuração)
+        $this->load->model('open_finance_contas_model', 'of_contas');
+        $daqui = $this->of_contas->hashes();
+        foreach ($linhas as $i => $l) {
+            foreach (isset($l['contas']) && is_array($l['contas']) ? $l['contas'] : array() as $k => $c) {
+                $linhas[$i]['contas'][$k]['api'] = !empty($daqui[$c['hash']]);
+            }
         }
         $this->responder_json(array(
             'erro' => false,
@@ -161,7 +170,7 @@ class Open_finance extends Admin_Controller {
         $this->responder_json(array('erro' => false) + $r);
     }
 
-    // Desliga o extrato dos cadastros duplicados escolhidos (POST documento, hashes[]).
+    // Desliga, revoga ou exclui os cadastros duplicados escolhidos (POST documento, hashes[]).
     public function desligar_repetidas()
     {
         if (!$this->exigir_acesso('desligar_repetidas')) {
@@ -191,9 +200,18 @@ class Open_finance extends Admin_Controller {
         }
         $ok = 0;
         $textos = array();
+        $rotulos = array('desligada' => 'desligado', 'revogada' => 'revogado', 'excluida' => 'excluído');
+        $por_modo = array();
         foreach ($feitos as $f) {
             $ok += $f['ok'] ? 1 : 0;
-            $textos[] = $f['conta'] . ' (hash ' . $f['hash'] . '): ' . ($f['ok'] ? 'desligado' : 'não desligado, ' . $f['erro']);
+            if ($f['ok']) {
+                $por_modo[$f['como']] = isset($por_modo[$f['como']]) ? $por_modo[$f['como']] + 1 : 1;
+            }
+            $textos[] = $f['conta'] . ' (hash ' . $f['hash'] . '): ' . ($f['ok'] ? $rotulos[$f['como']] : 'não desligado, ' . $f['erro']);
+        }
+        $partes = array();
+        foreach ($por_modo as $como => $n) {
+            $partes[] = $n . ' ' . $rotulos[$como] . ($n > 1 ? 's' : '');
         }
         try {
             $this->load->model('auditorias_model');
@@ -204,13 +222,13 @@ class Open_finance extends Admin_Controller {
         }
         $falhas = count($feitos) - $ok;
         $this->responder_json(array('erro' => $falhas > 0, 'desligados' => $ok, 'itens' => $feitos,
-            'msg' => $ok . ' cadastro(s) desligado(s).' . ($falhas ? ' ' . $falhas . ' não foi(ram): ' . implode('; ', array_unique(array_filter(array_map(function ($f) {
+            'msg' => ($ok ? 'Cadastros duplicados: ' . implode(', ', $partes) . '.' : 'Nenhum cadastro desligado.') . ($falhas ? ' ' . $falhas . ' não foi(ram): ' . implode('; ', array_unique(array_filter(array_map(function ($f) {
                 return $f['erro'];
             }, $feitos), 'strlen'))) : '')), $ok === 0 ? 502 : 200);
     }
 
     // Desliga contas que não estão conectadas ao banco, para liberar as vagas (POST documento, hashes[]). Mesma permissão das
-    // duplicadas. A tela chama uma vez por pagador.
+    // duplicadas. A tela chama uma vez por pagador. excluir=1: apaga o cadastro que a TecnoSpeed não deixa desligar.
     public function desligar_pendentes()
     {
         if (!$this->exigir_acesso('desligar_repetidas')) {
@@ -233,7 +251,7 @@ class Open_finance extends Admin_Controller {
         @set_time_limit(self::TEMPO_LIMITE_SEG);
         $this->load->library('open_finance_xkey');
         try {
-            $feitos = $this->open_finance_xkey->desligar_pendentes($documento, $hashes);
+            $feitos = $this->open_finance_xkey->desligar_pendentes($documento, $hashes, $this->input->post('excluir') === '1');
         } catch (RuntimeException $e) {
             $this->responder_json(array('erro' => true, 'msg' => $e->getMessage()), $e->getCode() >= 400 ? $e->getCode() : 502);
             return;

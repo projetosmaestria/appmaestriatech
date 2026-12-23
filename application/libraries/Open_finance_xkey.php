@@ -36,6 +36,8 @@ class Open_finance_xkey {
     const HORAS_LINK = 72;
     // Conta recém-vinculada que ainda não recebeu lançamento: por quanto tempo a rotina insiste a cada execução
     const HORAS_PRIMEIRO_EXTRATO = 24;
+    // account_hash da conta (inativa) cujo cadastro foi excluído da TecnoSpeed: EXCLUIDO + id. Reativar cadastra de novo
+    const EXCLUIDO = 'excluida-';
 
     private $CI;
 
@@ -263,29 +265,8 @@ class Open_finance_xkey {
                 return $nova;
             }
 
-            $dados_conta = array('bankCode' => $banco, 'agency' => $agencia, 'accountNumber' => $conta,
-                'convenioNumber' => '22', 'remessaSequential' => 0, 'statementActived' => true);
-            if ($agencia_dv !== '') {
-                $dados_conta['agencyDigit'] = $agencia_dv;
-            }
-            if ($conta_dv !== '') {
-                $dados_conta['accountNumberDigit'] = $conta_dv;
-                $dados_conta['accountDac'] = $conta_dv;
-            }
-            $r = $this->ts()->requisitar('POST', '/account', $pagador, array($dados_conta));
-            if ($r['erro'] !== '') {
-                throw new RuntimeException('A TecnoSpeed recusou o cadastro da conta: ' . $r['erro'], 502);
-            }
-            $j = $r['json'];
-            $acc = is_array($j) && isset($j['accounts'][0]) && is_array($j['accounts'][0]) ? $j['accounts'][0] : (is_array($j) ? $j : array());
-            $hash = isset($acc['accountHash']) ? trim((string) $acc['accountHash']) : '';
-            if ($hash === '') {
-                throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.', 502);
-            }
-            $this->CI->of_contas->guardar_hash(array('account_hash' => $hash, 'cnpj_pagador' => $pagador, 'banco' => $banco,
-                'agencia' => $agencia_tela, 'conta' => $conta_tela, 'openfinance_id' => isset($acc['openfinanceId']) ? (string) $acc['openfinanceId'] : '',
-                'link_conector' => isset($acc['openfinanceLink']) ? (string) $acc['openfinanceLink'] : '',
-                'status_tecnospeed' => $this->status_da_conta($acc), 'origem' => 'CADASTRO'));
+            $acc = $this->cadastrar_na_tecnospeed($pagador, $banco, $agencia, $agencia_dv, $conta, $conta_dv, $agencia_tela, $conta_tela);
+            $hash = $acc['accountHash'];
             $aqui = $this->CI->of_contas->por_hash($hash);
             if ($aqui) {
                 // A TecnoSpeed devolveu o hash de uma conta já cadastrada aqui (com a agência ou a conta em outro formato)
@@ -313,6 +294,35 @@ class Open_finance_xkey {
         } finally {
             $this->CI->of_contas->destravar(self::TRAVA_LIMITE);
         }
+    }
+
+    // POST /account: cria o cadastro da conta e guarda o hash. Devolve os dados da TecnoSpeed (com accountHash)
+    private function cadastrar_na_tecnospeed($pagador, $banco, $agencia, $agencia_dv, $conta, $conta_dv, $agencia_tela, $conta_tela)
+    {
+        $dados_conta = array('bankCode' => $banco, 'agency' => $agencia, 'accountNumber' => $conta,
+            'convenioNumber' => '22', 'remessaSequential' => 0, 'statementActived' => true);
+        if ($agencia_dv !== '') {
+            $dados_conta['agencyDigit'] = $agencia_dv;
+        }
+        if ($conta_dv !== '') {
+            $dados_conta['accountNumberDigit'] = $conta_dv;
+            $dados_conta['accountDac'] = $conta_dv;
+        }
+        $r = $this->ts()->requisitar('POST', '/account', $pagador, array($dados_conta));
+        if ($r['erro'] !== '') {
+            throw new RuntimeException('A TecnoSpeed recusou o cadastro da conta: ' . $r['erro'], 502);
+        }
+        $j = $r['json'];
+        $acc = is_array($j) && isset($j['accounts'][0]) && is_array($j['accounts'][0]) ? $j['accounts'][0] : (is_array($j) ? $j : array());
+        $acc['accountHash'] = isset($acc['accountHash']) ? trim((string) $acc['accountHash']) : '';
+        if ($acc['accountHash'] === '') {
+            throw new RuntimeException('A TecnoSpeed cadastrou a conta mas não devolveu o accountHash. Confira no painel da TecnoSpeed.', 502);
+        }
+        $this->CI->of_contas->guardar_hash(array('account_hash' => $acc['accountHash'], 'cnpj_pagador' => $pagador, 'banco' => $banco,
+            'agencia' => $agencia_tela, 'conta' => $conta_tela, 'openfinance_id' => isset($acc['openfinanceId']) ? (string) $acc['openfinanceId'] : '',
+            'link_conector' => isset($acc['openfinanceLink']) ? (string) $acc['openfinanceLink'] : '',
+            'status_tecnospeed' => $this->status_da_conta($acc), 'origem' => 'CADASTRO'));
+        return $acc;
     }
 
     /**
@@ -646,7 +656,7 @@ class Open_finance_xkey {
             }
             $this->CI->of_contas->alterar($conta->id, array('situacao' => 'A', 'situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P',
                 'sinc_mensagem' => 'Reativada pelo cliente: aguardando o titular autorizar pelo link.', 'pausa_ate' => null,
-                'alterada_em' => date('Y-m-d H:i:s')));
+                'alterada_em' => date('Y-m-d H:i:s')) + $this->religar_na_tecnospeed($conta));
             $this->log()->registrar(array('acao' => 'Conta reativada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
                 'documento' => $conta->cnpj_pagador, 'mensagem' => 'Conta revogada pelo cliente cadastrada de novo: reativada (ocupa vaga de novo).'));
         } finally {
@@ -791,9 +801,9 @@ class Open_finance_xkey {
     }
 
     /**
-     * Desliga o extrato (PUT /account/{hash} statementActived false) dos cadastros duplicados escolhidos: deixam de contar
-     * como conta ativa. O cadastro continua na TecnoSpeed e pode ser religado. Confere tudo de novo antes: só desliga o que
-     * repetidas() permite e nunca todos os cadastros de uma conta. Devolve array(array(hash, conta, ok, erro)).
+     * Tira os cadastros duplicados escolhidos da contagem: desliga o extrato ou, no banco em que a TecnoSpeed não deixa,
+     * revoga e, em último caso, exclui o cadastro (tirar_da_tecnospeed). Confere tudo de novo antes: só mexe no que
+     * repetidas() permite e nunca em todos os cadastros de uma conta. Devolve array(array(hash, conta, ok, como, erro)).
      */
     public function desligar_repetidas($documento, $hashes)
     {
@@ -821,19 +831,158 @@ class Open_finance_xkey {
         }
         $feitos = array();
         foreach ($desligar as $i) {
-            $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($i['hash']), $analise['documento'], array('statementActived' => false));
+            $r = $this->tirar_da_tecnospeed($analise['documento'], $i, true);
             $feitos[] = array('hash' => $i['hash'], 'conta' => 'Banco ' . $i['banco'] . ' · Ag. ' . $i['agencia'] . ' · C/C ' . $i['conta'],
-                'ok' => $r['erro'] === '', 'erro' => $r['erro']);
+                'ok' => $r['erro'] === '', 'como' => $r['como'], 'erro' => $r['erro']);
         }
         return $feitos;
     }
 
     /**
-     * Desliga o extrato das contas escolhidas de um pagador que não estão conectadas ao banco (pendente, em validação, com
-     * falha ou revogada), para liberar a vaga. Confere a situação antes: conectada, já desligada ou em uso no MaestriaTech
-     * é recusada, sem impedir as outras. Devolve array(array(hash, conta, ok, texto)).
+     * Tira um cadastro da contagem e das listas: desliga o extrato (PUT /account/{hash} statementActived false). Em banco
+     * não homologado para pagamentos a TecnoSpeed recusa (422, 23/12/2026): aí revoga e desabilita a conexão e confere se
+     * o extrato desligou. Se nem assim, só com $excluir apaga o cadastro (DELETE /account, sem volta); sem ele, devolve
+     * pode_excluir para a pessoa decidir. Falha de rede ou de credencial nunca leva à exclusão.
+     * $c: hash, banco, agencia, conta. Devolve array(como: desligada | revogada | excluida, erro, pode_excluir).
      */
-    public function desligar_pendentes($documento, $hashes)
+    private function tirar_da_tecnospeed($pagador, $c, $excluir)
+    {
+        $falha = function ($erro, $pode_excluir = false) {
+            return array('como' => '', 'erro' => $erro, 'pode_excluir' => $pode_excluir);
+        };
+        $rota = '/account/' . rawurlencode($c['hash']);
+        $r = $this->ts()->requisitar('PUT', $rota, $pagador, array('statementActived' => false));
+        $como = 'desligada';
+        if ($r['erro'] !== '') {
+            if ($r['status'] !== 422 || !preg_match('/n[aã]o\s+(é\s+)?homologad/iu', $r['motivo'])) {
+                return $falha('A TecnoSpeed não desligou a conta: ' . $r['erro']);
+            }
+            $r = $this->ts()->requisitar('PUT', $rota . '/openfinance/revoke', $pagador, array('revokeAndDisable' => true));
+            // Só a recusa da própria conta (ex.: nada para revogar) segue adiante; sem resposta, credencial ou limite, não
+            if ($r['erro'] !== '' && !in_array($r['status'], array(400, 404, 409, 422), true)) {
+                return $falha('A TecnoSpeed não revogou a conta: ' . $r['erro']);
+            }
+            $como = 'revogada';
+            $desligou = $this->extrato_desligado($pagador, $c['hash'], $r);
+            if ($desligou === null) {
+                return $falha('A TecnoSpeed não confirmou se a conta foi desligada. Tente de novo.');
+            }
+            if (!$desligou) {
+                if (!$excluir) {
+                    return $falha('A TecnoSpeed não desliga contas do banco ' . $c['banco'] . ', nem revogando a conexão: só excluindo o cadastro.', true);
+                }
+                $r = $this->ts()->requisitar('DELETE', '/account', $pagador, array('accountHash' => array($c['hash'])));
+                if ($r['erro'] !== '') {
+                    return $falha('A TecnoSpeed não excluiu o cadastro: ' . $r['erro'], true);
+                }
+                $como = 'excluida';
+            }
+        }
+        $this->refletir_no_portal($pagador, $c, $como);
+        return array('como' => $como, 'erro' => '', 'pode_excluir' => false);
+    }
+
+    // Depois da revogação: o extrato da conta está desligado? null = sem resposta. Sem o campo na conta, vale a resposta da
+    // revogação (sem link novo e sem motivo = desabilitada)
+    private function extrato_desligado($pagador, $hash, $revogacao)
+    {
+        $r = $this->ts()->requisitar('GET', '/account/' . rawurlencode($hash), $pagador);
+        if ($r['status'] === 404) {
+            return true;
+        }
+        $acc = $r['erro'] === '' ? $this->dados_da_conta($r['json']) : null;
+        if (!$acc) {
+            return null;
+        }
+        if (isset($acc['statementActived'])) {
+            return $acc['statementActived'] === false;
+        }
+        $j = is_array($revogacao['json']) ? $revogacao['json'] : array();
+        return $revogacao['erro'] === '' && $this->link_da_conta($j) === '' && empty($j['openfinanceLinkUnavailableReason']) && $this->link_da_conta($acc) === '';
+    }
+
+    // Conta da API com este hash: fica inativa (libera a vaga) e, se o cadastro foi excluído, perde o hash que não existe mais
+    private function refletir_no_portal($pagador, $c, $como)
+    {
+        $aqui = $this->CI->of_contas->por_hash($c['hash']);
+        if ($como === 'excluida') {
+            $this->CI->of_contas->guardar_hash(array('account_hash' => $c['hash'], 'cnpj_pagador' => $pagador, 'banco' => $c['banco'],
+                'agencia' => $c['agencia'], 'conta' => $c['conta'], 'status_tecnospeed' => 'EXCLUIDO', 'origem' => 'TECNOSPEED'));
+        }
+        if (!$aqui) {
+            return;
+        }
+        $campos = array('alterada_em' => date('Y-m-d H:i:s'));
+        if (!is_cli() && isset($this->CI->session)) {
+            $campos['alterada_por'] = (int) $this->CI->session->userdata('user_id') ?: null;
+        }
+        if ($aqui->situacao === 'A') {
+            $campos['situacao'] = 'I';
+        }
+        if ($como === 'excluida') {
+            $campos += array('account_hash' => self::EXCLUIDO . $aqui->id, 'link_conector' => null, 'openfinance_id' => null);
+        }
+        $this->CI->of_contas->alterar($aqui->id, $campos);
+        $this->log()->registrar(array('acao' => 'Conta desligada', 'unidade_id' => (int) $aqui->unidade_id, 'conta_id' => (int) $aqui->id, 'documento' => $pagador,
+            'mensagem' => 'Conta ' . $como . ' na TecnoSpeed pela tela Open Finance e inativa no MaestriaTech: não ocupa mais vaga.', 'detalhe' => array('hash' => $c['hash'])));
+    }
+
+    /**
+     * Antes de reativar: o cadastro pode ter sido desligado ou excluído na TecnoSpeed (tirar_da_tecnospeed). Liga o extrato
+     * de novo ou cadastra a conta outra vez. Devolve os campos a gravar na conta (vazio = nada mudou lá).
+     */
+    private function religar_na_tecnospeed($conta)
+    {
+        if (strpos((string) $conta->account_hash, self::EXCLUIDO) !== 0) {
+            $rota = '/account/' . rawurlencode($conta->account_hash);
+            $r = $this->ts()->requisitar('GET', $rota, $conta->cnpj_pagador);
+            $acc = $r['erro'] === '' ? $this->dados_da_conta($r['json']) : null;
+            if (!$acc) {
+                throw new RuntimeException('Não foi possível conferir a conta na TecnoSpeed: ' . ($r['erro'] !== '' ? $r['erro'] : 'resposta inesperada.') . ' Tente de novo.', 502);
+            }
+            if (!isset($acc['statementActived']) || $acc['statementActived'] !== false) {
+                return array();
+            }
+            $r = $this->ts()->requisitar('PUT', $rota, $conta->cnpj_pagador, array('statementActived' => true));
+            if ($r['erro'] !== '') {
+                throw new RuntimeException('A TecnoSpeed não religou o extrato desta conta: ' . $r['erro'], 502);
+            }
+            $acc = $this->consultar_hash($conta->cnpj_pagador, $conta->account_hash) ?: $acc;
+            if ($this->conexao_ativa($acc)) {
+                return array();
+            }
+            $campos = array();
+        } else {
+            list($agencia, $agencia_dv) = array_pad(explode('-', $conta->agencia, 2), 2, '');
+            list($numero, $numero_dv) = array_pad(explode('-', $conta->conta, 2), 2, '');
+            $acc = $this->cadastrar_na_tecnospeed($conta->cnpj_pagador, $conta->banco, $agencia, $agencia_dv, $numero, $numero_dv, $conta->agencia, $conta->conta);
+            $campos = array('account_hash' => $acc['accountHash'], 'protocolo_id' => null, 'protocolo_em' => null);
+        }
+        // Sem conexão com o banco: o titular autoriza de novo pelo link
+        $campos += array('situacao_banco' => 'AGUARDANDO_CONSENTIMENTO', 'sinc_situacao' => 'P', 'openfinance_id' => null);
+        if ($this->link_da_conta($acc) !== '') {
+            $campos['link_conector'] = $this->link_da_conta($acc);
+        }
+        return $campos;
+    }
+
+    // A conta na resposta do GET /account/{hash} ({accounts: {...}}, {accounts: [...]} ou direto) ou null
+    private function dados_da_conta($json)
+    {
+        $acc = is_array($json) && isset($json['accounts']) ? $json['accounts'] : $json;
+        if (isset($acc[0]) && is_array($acc[0])) {
+            $acc = $acc[0];
+        }
+        return is_array($acc) && $acc ? $acc : null;
+    }
+
+    /**
+     * Desliga as contas escolhidas de um pagador que não estão conectadas ao banco (pendente, em validação, com falha ou
+     * revogada), para liberar a vaga e tirá-las das listas. Confere a situação antes: conectada ou já desligada é recusada,
+     * sem impedir as outras. A conta da API do MaestriaTech fica também inativa nele. $excluir (a pessoa confirmou à
+     * parte): apaga o cadastro que a TecnoSpeed não deixa desligar. Devolve array(array(hash, conta, ok, texto, pode_excluir)).
+     */
+    public function desligar_pendentes($documento, $hashes, $excluir = false)
     {
         $documento = preg_replace('/\D/', '', (string) $documento);
         $pagadores = $this->ts()->consultar(array($documento), true);
@@ -848,33 +997,35 @@ class Open_finance_xkey {
         $feitos = array();
         foreach ($hashes as $hash) {
             $c = isset($contas['h' . $hash]) ? $contas['h' . $hash] : null;
-            $erro = $this->motivo_nao_desliga($c, $hash);
+            $erro = $this->motivo_nao_desliga($c);
+            $r = array('como' => '', 'erro' => $erro, 'pode_excluir' => false);
             if ($erro === '') {
-                $r = $this->ts()->requisitar('PUT', '/account/' . rawurlencode($hash), $documento, array('statementActived' => false));
-                $erro = $r['erro'] === '' ? '' : 'A TecnoSpeed não desligou a conta: ' . $r['erro'];
+                $r = $this->tirar_da_tecnospeed($documento, $c, $excluir);
+                $erro = $r['erro'];
             }
             if ($erro === '') {
                 $contas['h' . $hash]['estado'] = 'desligada';
             }
             $feitos[] = array('hash' => $hash, 'conta' => $c ? 'Banco ' . $c['banco'] . ' · Ag. ' . $c['agencia'] . ' · C/C ' . $c['conta'] : 'Hash ' . $hash,
-                'ok' => $erro === '', 'texto' => $erro);
+                'ok' => $erro === '', 'como' => $r['como'], 'texto' => $erro, 'pode_excluir' => $r['pode_excluir']);
         }
         // Outro cadastro da mesma conta ainda ligado: a vaga continua ocupada
         foreach ($feitos as $i => $f) {
             if (!$f['ok']) {
                 continue;
             }
-            $feitos[$i]['texto'] = 'Desligada: não ocupa mais vaga.';
+            $rotulos = array('desligada' => 'Desligada', 'revogada' => 'Revogada e desligada', 'excluida' => 'Excluída da TecnoSpeed');
+            $feitos[$i]['texto'] = $rotulos[$f['como']] . ': não ocupa mais vaga.';
             foreach ($contas as $c) {
                 if ($c['grupo'] === $contas['h' . $f['hash']]['grupo'] && in_array($c['estado'], array('ativa', 'pendente', 'validacao', 'falha'), true)) {
-                    $feitos[$i]['texto'] = 'Desligada. A conta tem outro cadastro ligado, que continua ocupando a vaga.';
+                    $feitos[$i]['texto'] = $rotulos[$f['como']] . '. A conta tem outro cadastro ligado, que continua ocupando a vaga.';
                 }
             }
         }
         return $feitos;
     }
 
-    private function motivo_nao_desliga($conta, $hash)
+    private function motivo_nao_desliga($conta)
     {
         if (!$conta) {
             return 'Conta não encontrada na TecnoSpeed para este CNPJ.';
@@ -884,10 +1035,6 @@ class Open_finance_xkey {
         }
         if (!$conta['ligada'] || $conta['estado'] === 'desligada') {
             return 'Esta conta já está desligada: atualize a tela.';
-        }
-        $aqui = $this->CI->of_contas->por_hash($hash);
-        if ($aqui && $aqui->situacao === 'A') {
-            return 'Esta conta é da API do MaestriaTech: para liberar a vaga, inative-a em Habilitações > Ver Token API.';
         }
         return '';
     }
@@ -977,7 +1124,7 @@ class Open_finance_xkey {
                 $campos['situacao_banco'] = 'AGUARDANDO_CONSENTIMENTO';
                 $campos['sinc_situacao'] = 'P';
             }
-            $this->CI->of_contas->alterar($conta->id, $campos);
+            $this->CI->of_contas->alterar($conta->id, $this->religar_na_tecnospeed($conta) + $campos);
             $this->log()->registrar(array('acao' => 'Conta reativada', 'unidade_id' => (int) $conta->unidade_id, 'conta_id' => (int) $conta->id,
                 'documento' => $conta->cnpj_pagador, 'mensagem' => 'Conta reativada (ocupa vaga de novo).'));
         } finally {

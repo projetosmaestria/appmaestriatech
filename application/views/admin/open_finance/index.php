@@ -293,10 +293,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 $.each(contas, function (i, c) {
                     var $chip = el('span', 'of-chip' + (!c.ativa ? ' is-inativa' : (c.repetida ? ' is-aviso' : '')));
                     $chip.append(el('i', 'fa ' + (c.ativa ? 'fa-check-circle' : 'fa-ban')));
-                    $chip.append(document.createTextNode(' ' + textoConta(c) + ' · ' + (estadosConta[c.estado] || (c.ativa ? 'ativa' : 'inativa')) + (c.duplicada ? ' · duplicada' : '')));
+                    $chip.append(document.createTextNode(' ' + textoConta(c) + ' · ' + (estadosConta[c.estado] || (c.ativa ? 'ativa' : 'inativa')) + (c.duplicada ? ' · duplicada' : '') + (c.api ? ' · da API' : '')));
                     if (desligavel(c)) {
                         $chip.append(' ').append(el('button', 'of-desligar-conta', 'Desligar').attr({type: 'button', 'data-hash': c.hash, 'data-conta': textoConta(c),
-                            title: 'Desligar a conta para liberar a vaga'}));
+                            'data-api': c.api ? 'S' : 'N', title: 'Desligar a conta para liberar a vaga'}));
                     }
                     $td.append($chip);
                 });
@@ -421,12 +421,12 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         $(document).on('click', '.of-repetidas', function () { abrirRepetidas($(this).closest('tr').data('item')); });
 
         // Confirmação pelo Swal; sem ele (CDN fora do ar), o confirm do navegador
-        function confirmar(titulo, texto, acao) {
+        function confirmar(titulo, texto, acao, rotulo) {
             if (!window.Swal) {
                 if (window.confirm(titulo + '\n\n' + texto)) { acao(); }
                 return;
             }
-            Swal.fire({title: titulo, text: texto, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sim, desligar',
+            Swal.fire({title: titulo, text: texto, icon: 'warning', showCancelButton: true, confirmButtonText: rotulo || 'Sim, desligar',
                 cancelButtonText: 'Cancelar', confirmButtonColor: '#dd4b39', reverseButtons: true, focusCancel: true})
                 .then(function (r) { if (r.isConfirmed) { acao(); } });
         }
@@ -442,24 +442,31 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         }
         function desligavel(c) { return podeDesligar && !!c.hash && c.ligada && !c.ativa && c.estado !== 'desligada'; }
         function desligaveis(l) { return $.grep(l.contas || [], desligavel); }
-        function desligarContas(documento, hashes) {
-            return $.ajax({url: urlBase + 'desligar_pendentes', type: 'POST', data: {documento: documento, hashes: hashes}, dataType: 'json', timeout: 200000});
+        function desligarContas(documento, hashes, excluir) {
+            return $.ajax({url: urlBase + 'desligar_pendentes', type: 'POST', data: {documento: documento, hashes: hashes, excluir: excluir ? '1' : '0'}, dataType: 'json', timeout: 200000});
         }
         var avisoPendente = ' Se o titular ainda estiver autorizando no banco, ele terá de recomeçar pelo sistema.';
+        var avisoApi = ' Conta marcada "da API" também fica inativa em Habilitações > Ver Token API.';
+        var avisoExcluir = 'A TecnoSpeed não desliga contas deste banco. Excluir apaga o cadastro de vez, sem volta: para usar a conta de novo, será preciso cadastrar e o titular autorizar outra vez.';
 
         $(document).on('click', '.of-desligar-conta', function () {
             var $botao = $(this);
             var l = $botao.closest('tr').data('item');
-            confirmar('Desligar esta conta?', (l.pagador || l.unidade) + ' · ' + $botao.attr('data-conta') + ': a conta deixa de ocupar vaga.' + avisoPendente, function () {
+            var nome = (l.pagador || l.unidade) + ' · ' + $botao.attr('data-conta');
+            function enviar(excluir) {
                 $botao.prop('disabled', true);
-                desligarContas(l.documento, [$botao.attr('data-hash')])
+                desligarContas(l.documento, [$botao.attr('data-hash')], excluir)
                     .done(function (d) {
                         var i = d.itens[0];
                         if (i.ok) { consultar(); } else { $botao.prop('disabled', false); }
                         alerta($('#of-alerta'), i.ok ? 'success' : 'danger', i.conta + ': ' + i.texto);
+                        if (i.pode_excluir && !excluir) {
+                            confirmar('Excluir esta conta da TecnoSpeed?', nome + '. ' + avisoExcluir, function () { enviar(true); }, 'Sim, excluir');
+                        }
                     })
                     .fail(function (xhr) { $botao.prop('disabled', false); alerta($('#of-alerta'), 'danger', mensagemErro(xhr, 'Não foi possível desligar a conta')); });
-            });
+            }
+            confirmar('Desligar esta conta?', nome + ': a conta deixa de ocupar vaga.' + avisoPendente + ($botao.attr('data-api') === 'S' ? avisoApi : ''), function () { enviar(false); });
         });
 
         // Em lote: todos os pagadores (botão da barra) ou só um (botão na lista de contas dele)
@@ -494,7 +501,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     porEstado[c.estado] = (porEstado[c.estado] || 0) + 1;
                     $tbody.append(el('tr', 'of-lote-conta').attr({'data-grupo': g, 'data-estado': c.estado})
                         .append(el('td', 'text-center').append(el('input', 'of-lote-marca').attr({type: 'checkbox', title: 'Desligar esta conta'}).val(c.hash)))
-                        .append(el('td', '', textoConta(c) + (c.duplicada ? ' · duplicada' : '')))
+                        .append(el('td', '', textoConta(c) + (c.duplicada ? ' · duplicada' : '') + (c.api ? ' · da API' : '')))
                         .append(el('td', '', estadosConta[c.estado] || c.estado)));
                 });
             });
@@ -549,16 +556,19 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     if (hashes.length) { pedidos.push({linha: linhas[g], hashes: hashes}); total += hashes.length; }
                 });
                 confirmar(total === 1 ? 'Desligar 1 conta?' : 'Desligar ' + total + ' contas?',
-                    (pedidos.length === 1 ? 'De 1 cliente. ' : 'De ' + pedidos.length + ' clientes. ') + 'As contas marcadas deixam de ocupar vaga.' + avisoPendente,
-                    function () { desligarLote($corpo, pedidos, total); });
+                    (pedidos.length === 1 ? 'De 1 cliente. ' : 'De ' + pedidos.length + ' clientes. ') + 'As contas marcadas deixam de ocupar vaga.' + avisoPendente + avisoApi,
+                    function () { desligarLote($corpo, pedidos, total, false); });
             });
             $('#of-modal').modal('show');
         }
 
-        // Um pedido por cliente, um depois do outro; a falha de um não interrompe os demais
-        function desligarLote($corpo, pedidos, total) {
+        // Um pedido por cliente, um depois do outro; a falha de um não interrompe os demais. As que a TecnoSpeed não deixa
+        // desligar voltam num botão à parte, para excluir o cadastro
+        function desligarLote($corpo, pedidos, total, excluir) {
             var feitas = 0;
             var falhas = [];
+            var paraExcluir = [];
+            var totalExcluir = 0;
             var $andamento = el('div', 'of-vazio').append(el('i', 'fa fa-spinner fa-spin')).append(el('span'));
             $corpo.empty().append($andamento);
             $('#of-modal [data-dismiss=modal]').prop('disabled', true);
@@ -566,22 +576,35 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 if (i >= pedidos.length) { terminar(); return; }
                 var l = pedidos[i].linha;
                 var nome = l.pagador || l.unidade;
-                $andamento.find('span').text(' Desligando: cliente ' + (i + 1) + ' de ' + pedidos.length + ' (' + nome + ')...');
-                desligarContas(l.documento, pedidos[i].hashes)
+                $andamento.find('span').text((excluir ? ' Excluindo' : ' Desligando') + ': cliente ' + (i + 1) + ' de ' + pedidos.length + ' (' + nome + ')...');
+                desligarContas(l.documento, pedidos[i].hashes, excluir)
                     .done(function (d) {
+                        var hashes = [];
                         feitas += d.desligados;
-                        $.each(d.itens, function (k, item) { if (!item.ok) { falhas.push(nome + ' · ' + item.conta + ': ' + item.texto); } });
+                        $.each(d.itens, function (k, item) {
+                            if (item.ok) { return; }
+                            falhas.push(nome + ' · ' + item.conta + ': ' + item.texto);
+                            if (item.pode_excluir) { hashes.push(item.hash); }
+                        });
+                        if (hashes.length) { paraExcluir.push({linha: l, hashes: hashes}); totalExcluir += hashes.length; }
                     })
                     .fail(function (xhr) { falhas.push(nome + ' (' + pedidos[i].hashes.length + ' conta(s)): ' + mensagemErro(xhr, 'Não foi possível desligar')); })
                     .always(function () { proximo(i + 1); });
             }
             function terminar() {
                 $('#of-modal [data-dismiss=modal]').prop('disabled', false);
-                $corpo.empty().append(el('div', 'alert alert-' + (falhas.length ? 'warning' : 'success'), feitas + ' de ' + total + (total === 1 ? ' conta desligada.' : ' contas desligadas.')));
+                $corpo.empty().append(el('div', 'alert alert-' + (falhas.length ? 'warning' : 'success'), feitas + ' de ' + total + (total === 1 ? ' conta ' : ' contas ') + (excluir ? 'excluída' : 'desligada') + (total === 1 ? '.' : 's.')));
                 if (falhas.length) {
                     var $lista = el('ul');
                     $.each(falhas, function (k, f) { $lista.append(el('li', '', f)); });
-                    $corpo.append(el('p', 'of-nome', 'Não desligadas:')).append($lista);
+                    $corpo.append(el('p', 'of-nome', excluir ? 'Não excluídas:' : 'Não desligadas:')).append($lista);
+                }
+                if (totalExcluir && !excluir) {
+                    $corpo.append(el('p', 'of-sub', avisoExcluir));
+                    $corpo.append(el('button', 'btn btn-danger', 'Excluir ' + totalExcluir + (totalExcluir === 1 ? ' conta' : ' contas') + ' da TecnoSpeed').attr({type: 'button', id: 'of-lote-excluir'}).on('click', function () {
+                        confirmar(totalExcluir === 1 ? 'Excluir 1 conta da TecnoSpeed?' : 'Excluir ' + totalExcluir + ' contas da TecnoSpeed?', avisoExcluir,
+                            function () { desligarLote($corpo, paraExcluir, totalExcluir, true); }, 'Sim, excluir');
+                    }));
                 }
                 consultar();
             }
@@ -607,7 +630,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             }
             var $aviso = $('<div>').appendTo($corpo);
             $corpo.append(el('p', 'of-sub', 'A tela mostra o que cada hash puxou na TecnoSpeed nos últimos ' + r.dias + ' dias. O que está puxando o extrato fica, e os outros da mesma conta '
-                + 'já vêm marcados para desligar. Desligar tira o cadastro da contagem de contas ativas.'));
+                + 'já vêm marcados para desligar. Desligar tira o cadastro da contagem; se a TecnoSpeed não deixar desligar, ele é revogado ou excluído de vez.'));
             var $tbody = el('tbody');
             $.each(r.grupos, function (g, itens) {
                 var c0 = itens[0];
@@ -647,7 +670,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $botao.on('click', function () {
                 var hashes = marcados().map(function () { return this.value; }).get();
                 confirmar(hashes.length === 1 ? 'Desligar 1 cadastro duplicado?' : 'Desligar ' + hashes.length + ' cadastros duplicados?',
-                    (l.pagador || l.unidade) + ': os cadastros marcados deixam de contar como contas ativas na TecnoSpeed. Os desmarcados não mudam.',
+                    (l.pagador || l.unidade) + ': os cadastros marcados saem da TecnoSpeed: são desligados ou, se ela não deixar, revogados ou excluídos de vez, sem volta. Os desmarcados não mudam.',
                     function () { desligar(hashes); });
             });
             function desligar(hashes) {
