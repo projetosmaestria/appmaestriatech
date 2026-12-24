@@ -1014,8 +1014,8 @@ class Chamados extends Admin_Controller
 		}
 
 		$telefone_desc = '+' . $telefone;
-		if ($this->flwchat_notifier->send_template($telefone, $template_id, $parametros, 'chamado-' . $chamado->id . '-' . $evento)) {
-			$this->registrar_aviso_whatsapp($chamado_id, 'Aviso de ' . $evento . ' enviado pelo WhatsApp para ' . $telefone_desc . '.');
+		if ($this->flwchat_notifier->send_template_and_close($telefone, $template_id, $parametros, 'chamado-' . $chamado->id . '-' . $evento)) {
+			$this->registrar_aviso_whatsapp($chamado_id, 'Aviso de ' . $evento . ' enviado pelo WhatsApp para ' . $telefone_desc . '. ' . $this->flwchat_notifier->last_session_result());
 		} else {
 			log_message('error', 'FLW Chat: chamado ' . $chamado->id . ' (' . $evento . ') - ' . $this->flwchat_notifier->last_error());
 			$this->registrar_aviso_whatsapp($chamado_id, 'Falha ao enviar o aviso de ' . $evento . ' pelo WhatsApp para ' . $telefone_desc . ': ' . $this->flwchat_notifier->last_error());
