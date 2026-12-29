@@ -208,6 +208,17 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
     margin-left: 4px;
     background-color: rgba(0, 0, 0, .25);
   }
+  /* Antes do script rodar, a coluna já abre com 5 cards */
+  .connectedSortable:not(.limitada) > .kanban-task:nth-child(n+6) {
+    display: none;
+  }
+  .kanban-mostrar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
   .kanban-column-empty {
     margin: 8px 4px;
     font-size: 12px;

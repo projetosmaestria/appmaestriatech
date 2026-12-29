@@ -2042,21 +2042,49 @@ class Chamados extends Admin_Controller
 	 * Ações do chamado chamadas pelo modal do Kanban (AJAX com ?retorno_json=1): devolve o resultado e encerra, em vez
 	 * de redirecionar para o chamado. Nas telas comuns não faz nada. Vem na URL porque um envio acima do limite do PHP
 	 * chega sem $_POST.
+	 * $continuar: entrega a resposta e segue executando o que é demorado (e-mail, WhatsApp) sem a pessoa esperar. Use só
+	 * depois de gravar tudo; a sessão fica fechada para escrita.
 	 */
-	private function responder_json_modal($ok, $mensagem, $parcial = false)
+	private function responder_json_modal($ok, $mensagem, $parcial = false, $continuar = false)
 	{
 		if (! $this->input->is_ajax_request() || ! $this->input->get('retorno_json')) {
 			return;
 		}
+		if ($this->resposta_modal_enviada) {
+			exit;
+		}
 		// O aviso de sucesso guardado para a próxima tela não deve aparecer: o modal já mostrou.
 		unset($_SESSION['message']);
-		header('Content-Type: application/json; charset=utf-8');
-		exit(json_encode(array(
+		$resposta = json_encode(array(
 			'erro' => ! $ok,
 			'parcial' => (bool) $parcial,
 			'data' => trim(html_entity_decode(strip_tags((string) $mensagem), ENT_QUOTES, 'UTF-8')),
-		)));
+		));
+		header('Content-Type: application/json; charset=utf-8');
+		if (! $continuar) {
+			exit($resposta);
+		}
+
+		$this->resposta_modal_enviada = true;
+		ignore_user_abort(true);
+		session_write_close();
+		while (ob_get_level() > 0) {
+			ob_end_clean();
+		}
+		if (function_exists('fastcgi_finish_request')) {
+			echo $resposta;
+			fastcgi_finish_request();
+			return;
+		}
+		// Servidor sem PHP-FPM: o tamanho informado encerra a resposta no navegador.
+		header('Connection: close');
+		header('Content-Length: ' . strlen($resposta));
+		echo $resposta;
+		flush();
+		// O que sair daqui em diante não pode ir para a resposta já encerrada.
+		ob_start();
 	}
+	private $resposta_modal_enviada = false;
 
 	public function dialogo($id = NULL)
 	{
@@ -3687,6 +3715,8 @@ class Chamados extends Admin_Controller
 			}
 
 			$this->chamados_model->create_dialogo($dados);
+			// Status gravado: o Kanban já recebe a resposta; os avisos e o e-mail abaixo seguem sem a pessoa esperar.
+			$this->responder_json_modal(true, 'Status alterado.', false, true);
 
 			// Avisos por WhatsApp e Discord desabilitados por enquanto no Maestriatech.
 			// if ((int) $_POST["status"] === 3 && (int) $chamado->status_id !== 3) {

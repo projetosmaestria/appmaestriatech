@@ -6,6 +6,7 @@ $(document).ready(function(){
 	iniciar_colunas_kanban();
 	iniciar_unidades_kanban();
 	iniciar_modal_chamado();
+	iniciar_limite_colunas();
 
 	var origem = null;
 	// Mudança recusada: o card volta para o lugar de onde saiu.
@@ -20,7 +21,8 @@ $(document).ready(function(){
 	// O card inteiro é a alça de arraste (o layout novo não tem mais .box-header, usado como handle no footer)
 	$(".connectedSortable").sortable({
 	    handle: false,
-	    items: '> .kanban-task',
+	    // Card escondido pelo limite da coluna não entra no cálculo do arraste
+	    items: '> .kanban-task:visible',
 	    connectWith: '.connectedSortable',
 	    cursor: 'grabbing',
 	    start: function(evento, ui) {
@@ -30,6 +32,9 @@ $(document).ready(function(){
 	    stop: function(ui, event){
 	        // O clique do fim do arraste chega logo depois e não pode abrir o chamado
 	        setTimeout(function() { kanban_arrastando = false; }, 200);
+	        // Solto abaixo dos cards à mostra: a coluna abre até ele aparecer.
+	        var $destino = event.item.parent();
+	        $destino.data('limite', Math.max($destino.data('limite') || KANBAN_CARDS, Math.ceil((event.item.index() + 1) / KANBAN_CARDS) * KANBAN_CARDS));
 	        atualizar_contadores_colunas();
 
 	        $('html, body').css('cursor', 'wait');
@@ -66,12 +71,41 @@ $(document).ready(function(){
 
 });
 
+// Cada coluna começa com 5 cards; "Mostrar +" e "Mostrar -" acrescentam e tiram 5 por vez.
+var KANBAN_CARDS = 5;
+function limitar_coluna($coluna) {
+	var $cards = $coluna.children('.kanban-task');
+	var limite = $coluna.data('limite') || KANBAN_CARDS;
+	$cards.each(function(i) { $(this).toggle(i < limite); });
+	$coluna.addClass('limitada');
+
+	var $botoes = $coluna.siblings('.kanban-mostrar');
+	if(!$botoes.length) {
+		$botoes = $('<div class="kanban-mostrar">')
+			.append('<button type="button" class="btn btn-default btn-xs" data-passo="-1">Mostrar -</button>')
+			.append('<button type="button" class="btn btn-default btn-xs" data-passo="1">Mostrar +</button>')
+			.insertAfter($coluna);
+	}
+	$botoes.find('[data-passo="-1"]').toggle(limite > KANBAN_CARDS && $cards.length > KANBAN_CARDS);
+	$botoes.find('[data-passo="1"]').toggle($cards.length > limite).attr('title', 'Mostrando ' + Math.min(limite, $cards.length) + ' de ' + $cards.length);
+}
+
+function iniciar_limite_colunas() {
+	$('.connectedSortable').each(function() { limitar_coluna($(this)); });
+	$('.quadros').on('click', '.kanban-mostrar button', function() {
+		var $coluna = $(this).parent().siblings('.connectedSortable');
+		$coluna.data('limite', ($coluna.data('limite') || KANBAN_CARDS) + Number($(this).data('passo')) * KANBAN_CARDS);
+		limitar_coluna($coluna);
+	});
+}
+
 function atualizar_contadores_colunas() {
 	$('.quadros .card-row').each(function() {
 		var total = $(this).find('.connectedSortable > .kanban-task').length;
 		$(this).find('.kanban-column-count').text(total);
 		$(this).find('.kanban-column-empty').toggle(total == 0);
 	});
+	$('.connectedSortable').each(function() { limitar_coluna($(this)); });
 }
 
 // Colunas à mostra: a escolha é gravada por usuário e vale ao aplicar (ou ao filtrar com a escolha alterada).
