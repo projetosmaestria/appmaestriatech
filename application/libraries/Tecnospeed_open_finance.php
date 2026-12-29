@@ -313,7 +313,7 @@ class Tecnospeed_open_finance {
 
     /**
      * Uma chamada à TecnoSpeed (configuração e rotina automática do Open Finance do MaestriaTech).
-     * $corpo: array (vai em JSON) ou null. "Limite de chamadas por minuto": espera ESPERA_LIMITE_SEG e repete (até 3 vezes).
+     * $corpo: array (vai em JSON) ou null. "Limite de chamadas por minuto" ou HTTP 429 numa consulta: espera ESPERA_LIMITE_SEG e repete (até 3 vezes).
      * Devolve array(status, json, texto, erro, motivo); erro vazio = sucesso (2xx). motivo = mensagem da recusa.
      */
     public function requisitar($metodo, $rota, $pagador, $corpo = null)
@@ -352,7 +352,8 @@ class Tecnospeed_open_finance {
                 return $r;
             }
             $motivo = $this->motivo_da_recusa($json, $texto);
-            if (self::limite_por_minuto($motivo) && $tentativa < 3) {
+            $excesso = self::limite_por_minuto($motivo) || ($status === 429 && $metodo === 'GET' && !self::limite_protocolo($motivo));
+            if ($excesso && $tentativa < 3) {
                 sleep(self::ESPERA_LIMITE_SEG);
                 continue;
             }

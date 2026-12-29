@@ -24,6 +24,9 @@ class Open_finance_xkey {
     const PAGINAS_REPETIDAS = 3;
     const ESPERA_REPETIR = 5;
     const ESPERA_PROTOCOLO = 21;
+    // Segundos entre as páginas do extrato (no máximo 30 por minuto, somando as contas): a TecnoSpeed não documenta o limite
+    // desta consulta e já bloqueou a conta por excesso de requisições (23/11/2026)
+    const ESPERA_PAGINA = 2;
     const DIAS_PRIMEIRA = 90;
     const DIAS_FOLGA = 3;
     const HORAS_PROTOCOLO = 6;
@@ -43,6 +46,9 @@ class Open_finance_xkey {
     const EXCLUIDO = 'excluida-';
 
     private $CI;
+
+    // Hora (microtime) da última página pedida do extrato
+    private $ultima_pagina = 0;
 
     public function __construct()
     {
@@ -1405,11 +1411,12 @@ class Open_finance_xkey {
         $consentimento = null;
         $sem_novidade = 0;
         for ($pagina = 1; ; $pagina++) {
+            $this->esperar_pagina();
             $posicao = $cursor !== '' ? '&cursor=' . rawurlencode($cursor) : '&page=' . $pagina;
             $r = $this->ts()->requisitar('GET', $rota . $posicao, $conta->cnpj_pagador);
             if ($r['erro'] !== '' && $pagina > 1 && ($r['status'] === 0 || $r['status'] >= 500)) {
                 // Falha passageira no meio da leitura: uma nova tentativa antes de perder as páginas já lidas
-                sleep(self::ESPERA_REPETIR);
+                $this->esperar(self::ESPERA_REPETIR);
                 $r = $this->ts()->requisitar('GET', $rota . $posicao, $conta->cnpj_pagador);
             }
             if ($r['erro'] !== '') {
@@ -1452,6 +1459,23 @@ class Open_finance_xkey {
                 $cursores[$cursor] = true;
             }
         }
+    }
+
+    /** Espera a vez da próxima página do extrato: ESPERA_PAGINA segundos desde a anterior, mesmo que de outra conta. */
+    private function esperar_pagina()
+    {
+        $falta = $this->ultima_pagina + self::ESPERA_PAGINA - microtime(true);
+        if ($falta > 0) {
+            $this->esperar($falta);
+        }
+        $this->ultima_pagina = microtime(true);
+    }
+
+    /** Pausa sem deixar a conexão do banco cair por inatividade: a trava da rotina (GET_LOCK) é dela. */
+    private function esperar($segundos)
+    {
+        usleep((int) ceil($segundos * 1000000));
+        $this->CI->db->simple_query('SELECT 1');
     }
 
     /** Acrescenta à lista as transações da página e devolve quantas ainda não tinham vindo. */
@@ -1509,7 +1533,7 @@ class Open_finance_xkey {
             if (!$novas) {
                 return array('lista' => $lista, 'completo' => false);
             }
-            sleep(self::ESPERA_PROTOCOLO); // a consulta paginada do protocolo aceita uma chamada a cada 20 segundos
+            $this->esperar(self::ESPERA_PROTOCOLO); // a consulta paginada do protocolo aceita uma chamada a cada 20 segundos
         }
     }
 
