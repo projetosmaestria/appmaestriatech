@@ -244,6 +244,7 @@ function iniciar_modal_chamado() {
 	var atual = null;
 	var enviando = false;
 	var recarregar_quadro = false;
+	var salvando_andamento = false;
 	var fechar_sem_perguntar = false;
 
 	// O card inteiro abre o chamado; os ícones de detalhes e edição continuam com os links deles.
@@ -300,8 +301,7 @@ function iniciar_modal_chamado() {
 		}
 	}
 
-	// completo: abertura do chamado. Depois de uma ação, atualiza os dados sem apagar a resposta nem mexer no cronômetro.
-	function preencher(completo) {
+	function preencher_etiquetas() {
 		var c = atual.chamado;
 		var cor = CORES_STATUS[String(c.status || '').toLowerCase()] || '#5f5f5f';
 
@@ -312,6 +312,12 @@ function iniciar_modal_chamado() {
 			.append($('<span class="label">').addClass(String(c.prioridade).toLowerCase() == 'alta' ? 'label-danger' : 'label-default').text('Prioridade ' + c.prioridade))
 			.append(c.nivel ? $('<span class="label label-default">').text(c.nivel) : null)
 			.append(c.atrasado ? $('<span class="label label-danger">').append('<i class="fa fa-clock-o"></i> Atrasado') : null);
+	}
+
+	// completo: abertura do chamado. Depois de uma ação, atualiza os dados sem apagar a resposta nem mexer no cronômetro.
+	function preencher(completo) {
+		var c = atual.chamado;
+		preencher_etiquetas();
 		$('#km_titulo').text(c.titulo);
 		$('#km_caminho').text(c.caminho.join('  ›  '));
 		$('#km_aberto').text(c.unidade + ' · aberto por ' + (c.dono || '—') + ' em ' + c.criado);
@@ -689,30 +695,61 @@ function iniciar_modal_chamado() {
 
 	/* ---- Status e prioridade ---- */
 
-	function salvar_andamento($select, url, dados, texto) {
+	// A tela muda e avisa na hora, sem esperar o servidor. Se ele recusar, o erro substitui o aviso e volta o que está gravado.
+	function salvar_andamento(url, dados, novo, texto) {
+		var chamado = atual.chamado, id = chamado.id;
+		var antes = $.extend({}, chamado);
+		$.extend(chamado, novo);
+		salvando_andamento = true;
 		$('#km_status, #km_prioridade').prop('disabled', true);
+		preencher_etiquetas();
+		avisoSwal(texto, 'success');
+
+		function desfazer(motivo) {
+			$.extend(chamado, antes);
+			if(atual && atual.chamado === chamado) {
+				preencher_etiquetas();
+				$('#km_status').val(chamado.status_id);
+				$('#km_prioridade').val(chamado.prioridade_id);
+			}
+			avisoSwal(motivo || 'Não foi possível salvar a alteração.', 'error');
+		}
+
 		$.ajax({ url: base + url, type: 'POST', data: dados, dataType: 'text' }).done(function(resposta) {
 			var r = null;
 			try { r = resposta ? $.parseJSON(resposta) : { erro: false }; } catch(e) { /* resposta fora do formato: trata como erro */ }
 			if(!r || r.erro)
-				avisoSwal((r && r.data) || 'Não foi possível salvar a alteração.', 'error');
-			else {
+				desfazer(r && r.data);
+			else
 				recarregar_quadro = true;
-				avisoSwal(texto, 'success');
-			}
 		}).fail(function() {
-			avisoSwal('Não foi possível salvar a alteração.', 'error');
+			desfazer();
 		}).always(function() {
+			salvando_andamento = false;
+			// Fechou o modal antes de terminar de gravar: o quadro recarrega agora.
+			if(!$modal.hasClass('in'))
+				atualizar_quadro();
 			// Relê do servidor: mostra o que ficou gravado, inclusive quando a mudança foi recusada.
-			carregar(atual.chamado.id, false);
+			else if(atual && atual.chamado.id == id)
+				carregar(id, false);
 		});
 	}
 
+	// Status ou prioridade mudou: o card pode ter trocado de coluna.
+	function atualizar_quadro() {
+		if(recarregar_quadro && !salvando_andamento)
+			window.location.reload();
+	}
+
 	$('#km_status').on('change', function() {
-		salvar_andamento($(this), 'chamados/status?retorno_json=1', { chamado_id: atual.chamado.id, status: this.value }, 'Status alterado.');
+		var novo = this.value;
+		var opcao = $.grep(atual.status_opcoes, function(o) { return o.id == novo; })[0];
+		salvar_andamento('chamados/status?retorno_json=1', { chamado_id: atual.chamado.id, status: novo }, { status_id: opcao.id, status: opcao.nome }, 'Status alterado.');
 	});
 	$('#km_prioridade').on('change', function() {
-		salvar_andamento($(this), 'chamados/alterar_prioridade', { chamado_id: atual.chamado.id, prioridade: this.value }, 'Prioridade alterada.');
+		var nova = this.value;
+		var opcao = $.grep(atual.prioridade_opcoes, function(o) { return o.id == nova; })[0];
+		salvar_andamento('chamados/alterar_prioridade', { chamado_id: atual.chamado.id, prioridade: nova }, { prioridade_id: opcao.id, prioridade: opcao.nome }, 'Prioridade alterada.');
 	});
 
 	/* ---- Apontamento (startApontamento/stopApontamento ficam em funcoes.js) ---- */
@@ -797,8 +834,6 @@ function iniciar_modal_chamado() {
 		pedido++;
 		parar_relogio();
 		$('#km_resposta').empty();
-		// Status ou prioridade mudou: o card pode ter trocado de coluna.
-		if(recarregar_quadro)
-			window.location.reload();
+		atualizar_quadro();
 	});
 }
