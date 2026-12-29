@@ -116,7 +116,7 @@ class Kanban_model extends CI_Model {
         }
 
         $query = $this->db->query("
-            (SELECT c.responsavel_id AS responsavel_id, u.email 
+            (SELECT c.responsavel_id AS responsavel_id, u.email, TRIM(CONCAT_WS(' ', u.first_name, u.last_name)) AS nome 
             FROM kanban_tarefa t 
             JOIN chamado c ON t.tarefa = c.id 
             JOIN users u ON c.responsavel_id = u.id 
@@ -124,7 +124,7 @@ class Kanban_model extends CI_Model {
             GROUP BY c.responsavel_id 
             ORDER BY u.email ASC)
             UNION 
-            (SELECT c.desenvolvedor_id AS responsavel_id, u.email 
+            (SELECT c.desenvolvedor_id AS responsavel_id, u.email, TRIM(CONCAT_WS(' ', u.first_name, u.last_name)) AS nome 
             FROM kanban_tarefa t 
             JOIN chamado c ON t.tarefa = c.id 
             JOIN users u ON c.desenvolvedor_id = u.id 

@@ -34,6 +34,12 @@ $grupos = array('quadro' => 'Colunas do quadro', 'opcionais' => 'Outros status (
   .kanban-colunas .dropdown { width: 220px; }
   .kc-botao { display: flex; align-items: center; justify-content: space-between; text-align: left; cursor: pointer; }
   .kanban-colunas .kc-menu { left: 0 !important; right: auto !important; max-width: 90vw; min-width: 300px; padding: 0; }
+  .kc-resumo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kc-botao .caret { flex: none; margin-left: 8px; }
+  .kc-busca { padding: 8px 12px; }
+  .kc-lista { max-height: 280px; overflow-y: auto; }
+  .kc-nome { min-width: 0; overflow-wrap: break-word; }
+  .kc-vazio { padding: 8px 12px; }
   .kc-grupo { padding: 8px 12px 4px; font-size: 11px; font-weight: 600; color: #777; }
   .kanban-filter-row label.kc-opcao { display: flex; align-items: center; margin: 0; padding: 5px 12px; font-weight: normal; cursor: pointer; }
   .kc-opcao:hover { background-color: rgba(60, 141, 188, .12); }

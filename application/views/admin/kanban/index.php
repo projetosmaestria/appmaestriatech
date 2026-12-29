@@ -51,10 +51,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
                 <?php } ?>
                 <?php $this->load->view('admin/kanban/_colunas', array('quadro_id' => $quadros_sel, 'opcoes' => $colunas_opcoes[$quadros_sel], 'selecionadas' => $colunas_sel[$quadros_sel])); ?>
                 <?php if (isset($filtros['filtro_unidades'][$quadros_sel])) { ?>
-                  <div class="form-group kanban-filter-multi">
-                    <?php echo lang('filtro_unidades', 'filtro_unidades-' . $quadros_sel); ?>
-                    <?php echo form_dropdown($filtros['filtro_unidades'][$quadros_sel]); ?>
-                  </div>
+                  <?php $this->load->view('admin/kanban/_unidades', array('filtro' => $filtros['filtro_unidades'][$quadros_sel])); ?>
                 <?php } ?>
                 <div class="form-group">
                   <button type="submit" class="btn btn-primary"><i class="fa fa-search"></i> Filtrar</button>
@@ -178,8 +175,10 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
   .kanban-boards {
     margin-bottom: 4px;
   }
-  .kanban-shortcuts .btn {
-    margin: 0 0 4px 4px;
+  .kanban-shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
   }
   .kanban-filter {
     margin-bottom: 10px;
@@ -200,9 +199,6 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
   }
   .kanban-filter-user .fstElement {
     width: 220px;
-  }
-  .kanban-filter-multi .fstElement {
-    width: 280px;
   }
   .kanban-column-count {
     margin-left: 4px;

@@ -4,6 +4,7 @@ $(document).ready(function(){
 
 	iniciar_atalhos_kanban();
 	iniciar_colunas_kanban();
+	iniciar_unidades_kanban();
 	iniciar_modal_chamado();
 
 	var origem = null;
@@ -131,6 +132,49 @@ function iniciar_colunas_kanban() {
 		}).fail(function() {
 			avisoSwal('Não foi possível salvar as colunas. Tente de novo.', 'error');
 		}).always(function() { salvando = false; });
+	});
+}
+
+// Filtro de unidades: busca na lista e resumo do que está marcado. Sem nenhuma marcada, mostra todas.
+function iniciar_unidades_kanban() {
+	var $unidades = $('#kanban_unidades');
+	if(!$unidades.length)
+		return;
+
+	var $busca = $unidades.find('.kc-busca input');
+	var $opcoes = $unidades.find('.kc-opcao');
+
+	function normalizar(texto) {
+		texto = String(texto).toLowerCase();
+		return texto.normalize ? texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : texto;
+	}
+
+	function atualizar_resumo() {
+		var $marcadas = $opcoes.has('input:checked');
+		$unidades.find('.kc-resumo').text(!$marcadas.length ? 'Todas' : ($marcadas.length == 1 ? $.trim($marcadas.text()) : $marcadas.length + ' unidades'));
+	}
+
+	function buscar() {
+		var texto = normalizar($.trim($busca.val()));
+		var achou = 0;
+		$opcoes.each(function() {
+			var mostra = normalizar($(this).text()).indexOf(texto) >= 0;
+			$(this).toggle(mostra);
+			achou += mostra ? 1 : 0;
+		});
+		$unidades.find('.kc-vazio').toggle(!achou);
+	}
+
+	$unidades.find('.kc-menu').on('click', function(e) { e.stopPropagation(); });
+	$unidades.on('shown.bs.dropdown', function() { $busca.val(''); buscar(); $busca.focus(); });
+	$opcoes.on('change', 'input', atualizar_resumo);
+	$busca.on('input', buscar).on('keydown', function(e) {
+		if(e.which == 13)
+			e.preventDefault();
+	});
+	$unidades.find('.kc-padrao').on('click', function() {
+		$opcoes.find('input').prop('checked', false);
+		atualizar_resumo();
 	});
 }
 

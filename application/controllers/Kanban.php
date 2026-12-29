@@ -187,9 +187,7 @@ class Kanban extends Admin_Controller {
                     $quadros_return[$quadro->id]->colunas[] = $opcional;
                 }
 
-                foreach ($this->kanban_model->get_atribuicao($quadro->id, $unidades_busca)->result() as $atrib) {
-                    $atribuicao_array[$atrib->responsavel_id] = $atrib->email;
-                }
+                $atribuicao_array += $this->usuarios_por_nome($this->kanban_model->get_atribuicao($quadro->id, $unidades_busca)->result());
 
                 $this->data['filtros']['filtro_usuarios'][$quadro->id] = array(
                     'name'  => 'filtro_usuarios['.$quadro->id.']',
@@ -243,6 +241,30 @@ class Kanban extends Admin_Controller {
             $this->template->admin_render('admin/kanban/index', $this->data);
         }
 	}
+
+    // Opções do filtro de usuários (id => nome e sobrenome), em ordem alfabética. O e-mail só aparece sem nome ou com nome repetido.
+    private function usuarios_por_nome($atribuicao)
+    {
+        $nomes = array();
+        $emails = array();
+        foreach ($atribuicao as $usuario) {
+            $emails[$usuario->responsavel_id] = $usuario->email;
+            $nomes[$usuario->responsavel_id] = $usuario->nome !== '' ? $usuario->nome : $usuario->email;
+        }
+
+        $vezes = array_count_values(array_map('mb_strtolower', $nomes));
+        foreach ($nomes as $id => $nome) {
+            if ($vezes[mb_strtolower($nome)] > 1) {
+                $nomes[$id] = $nome . ' (' . $emails[$id] . ')';
+            }
+        }
+
+        $this->load->helper('text');
+        uasort($nomes, function ($a, $b) {
+            return strcasecmp(convert_accented_characters($a), convert_accented_characters($b));
+        });
+        return $nomes;
+    }
 
     /**
      * Status ativos sem coluna no quadro (ex.: Suspenso), oferecidos como colunas opcionais. O id é "s" + status.
@@ -642,9 +664,7 @@ class Kanban extends Admin_Controller {
             $this->data['filtros'] = $filtro;
 
             $atribuicao_array = [''=>'Selecione um usuário'];
-            foreach ($this->kanban_model->get_atribuicao(null, $unidades_permitidas_ids)->result() as $atrib) {
-                $atribuicao_array[$atrib->responsavel_id] = $atrib->email;
-            }
+            $atribuicao_array += $this->usuarios_por_nome($this->kanban_model->get_atribuicao(null, $unidades_permitidas_ids)->result());
 
             $this->data['filtro_usuarios'] = array(
                 'name'  => 'filtro_usuarios',
