@@ -90,6 +90,18 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         <tbody id="eb-linhas"></tbody>
                     </table>
                 </div>
+                <div class="box-body eb-paginacao" id="eb-paginacao" style="display:none">
+                    <span class="eb-sub" id="eb-pag-total"></span>
+                    <label class="eb-sub eb-pag-tamanho">Linhas por página
+                        <select id="eb-pag-tamanho" class="form-control input-sm">
+                            <option>25</option>
+                            <option selected>50</option>
+                            <option>100</option>
+                            <option>200</option>
+                        </select>
+                    </label>
+                    <ul class="pagination pagination-sm" id="eb-pag-botoes"></ul>
+                </div>
                 <div class="box-footer eb-sub">
                     O extrato é atualizado automaticamente pelo Open Finance às 04:00, 04:30, 10:00, 10:30 e 14:00. Lançamentos <em>pendentes</em> ainda não foram
                     efetivados pelo banco e não entram nos totais.
@@ -275,6 +287,10 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .eb-combo-lista li { padding: 6px 12px; cursor: pointer; }
     .eb-combo-lista li:hover, .eb-combo-lista li.is-ativo { background: #3c8dbc; color: #fff; }
     .eb-combo-lista li.is-vazio { color: #999; cursor: default; background: none; }
+    .eb-paginacao { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-top: 1px solid #e3e6ea; }
+    .eb-paginacao .pagination { margin: 0 0 0 auto; }
+    .eb-pag-tamanho { margin: 0; font-weight: normal; }
+    .eb-pag-tamanho select { display: inline-block; width: auto; margin-left: 4px; }
     .eb-caixa h5 { font-weight: 600; margin-top: 0; }
     .swal2-container { z-index: 20000 !important; }
     .eb-topo { display: flex; align-items: center; margin-bottom: 15px; }
@@ -391,10 +407,63 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             if (c.erro) { alerta('warning', 'A última atualização automática desta conta não deu certo. O extrato abaixo mostra o que foi trazido até então; se continuar sem atualizar, fale com a MaestriaTech.'); }
         }
 
+        // Paginação só na tela: a consulta traz o período inteiro e a tabela mostra uma página por vez
+        var transacoes = [];
+        var pagina = 1;
+        function limparPaginacao() {
+            transacoes = [];
+            $('#eb-paginacao').hide();
+        }
+        function mostrarPagina(n) {
+            var tamanho = Number($('#eb-pag-tamanho').val()) || 50;
+            var paginas = Math.max(1, Math.ceil(transacoes.length / tamanho));
+            pagina = Math.min(Math.max(1, n), paginas);
+            var de = (pagina - 1) * tamanho;
+            var $tbody = $('#eb-linhas').empty();
+            $.each(transacoes.slice(de, de + tamanho), function (i, t) {
+                var $tr = el('tr', t.pendente ? 'is-pendente' : '');
+                $tr.append(el('td', '', t.data));
+                var $d = el('td', '', t.descricao);
+                if (t.documento) { $d.append(el('div', 'eb-sub', 'Documento ' + t.documento)); }
+                if (t.pendente) { $d.append(document.createTextNode(' ')).append(el('span', 'label label-default', 'Pendente')); }
+                $tr.append($d).append(el('td', 'eb-sub', t.contraparte));
+                $tr.append(el('td', 'eb-valor text-green', t.tipo === 'C' ? moeda(t.valor) : ''));
+                $tr.append(el('td', 'eb-valor text-red', t.tipo === 'D' ? moeda(t.valor) : ''));
+                $tbody.append($tr);
+            });
+
+            $('#eb-pag-total').text((de + 1).toLocaleString('pt-BR') + ' a ' + Math.min(de + tamanho, transacoes.length).toLocaleString('pt-BR')
+                + ' de ' + transacoes.length.toLocaleString('pt-BR') + (transacoes.length === 1 ? ' lançamento' : ' lançamentos'));
+            var $botoes = $('#eb-pag-botoes').empty().toggle(paginas > 1);
+            function botao(texto, destino, titulo, classe) {
+                var $a = el(classe ? 'span' : 'a', '', texto).attr('title', titulo);
+                if (!classe) { $a.attr({href: '#', 'data-pagina': destino}); }
+                $botoes.append(el('li', classe).append($a));
+            }
+            botao('«', 1, 'Primeira página', pagina === 1 ? 'disabled' : '');
+            botao('‹', pagina - 1, 'Página anterior', pagina === 1 ? 'disabled' : '');
+            // Até 5 números, com a página atual no meio
+            var primeiro = Math.max(1, Math.min(pagina - 2, paginas - 4));
+            for (var p = primeiro; p <= Math.min(paginas, primeiro + 4); p++) {
+                botao(p, p, 'Página ' + p + ' de ' + paginas, p === pagina ? 'active' : '');
+            }
+            botao('›', pagina + 1, 'Próxima página', pagina === paginas ? 'disabled' : '');
+            botao('»', paginas, 'Última página (' + paginas + ')', pagina === paginas ? 'disabled' : '');
+            $('#eb-paginacao').show();
+        }
+        $('#eb-pag-tamanho').on('change', function () { mostrarPagina(1); });
+        $('#eb-pag-botoes').on('click', 'a', function (e) {
+            e.preventDefault();
+            mostrarPagina(Number($(this).attr('data-pagina')));
+            // Volta ao começo da tabela, abaixo do menu fixo do topo
+            $('html, body').scrollTop($('#eb-linhas').closest('table').offset().top - 70);
+        });
+
         function consultar() {
             $('#eb-hash').prop('disabled', !conta());
             if (!conta()) { return; }
             mostrarConta();
+            limparPaginacao();
             var $tbody = $('#eb-linhas').empty().append(el('tr').append(el('td', 'eb-vazio').attr('colspan', 5).append(el('i', 'fa fa-spinner fa-spin')).append(' Carregando...')));
             $.ajax({url: urlBase + 'dados', data: parametros(), dataType: 'json'})
                 .done(function (r) {
@@ -406,17 +475,8 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                         $tbody.append(el('tr').append(el('td', 'eb-vazio', 'Nenhum lançamento de ' + r.inicio + ' a ' + r.fim + '.').attr('colspan', 5)));
                         return;
                     }
-                    $.each(r.transacoes, function (i, t) {
-                        var $tr = el('tr', t.pendente ? 'is-pendente' : '');
-                        $tr.append(el('td', '', t.data));
-                        var $d = el('td', '', t.descricao);
-                        if (t.documento) { $d.append(el('div', 'eb-sub', 'Documento ' + t.documento)); }
-                        if (t.pendente) { $d.append(document.createTextNode(' ')).append(el('span', 'label label-default', 'Pendente')); }
-                        $tr.append($d).append(el('td', 'eb-sub', t.contraparte));
-                        $tr.append(el('td', 'eb-valor text-green', t.tipo === 'C' ? moeda(t.valor) : ''));
-                        $tr.append(el('td', 'eb-valor text-red', t.tipo === 'D' ? moeda(t.valor) : ''));
-                        $tbody.append($tr);
-                    });
+                    transacoes = r.transacoes;
+                    mostrarPagina(1);
                 })
                 .fail(function (xhr) {
                     $tbody.empty();
@@ -435,6 +495,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         var comFiltro = $('#eb-unidade-combo').length > 0;
         var unidadeEscolhida = null;
         function semDados(texto) {
+            limparPaginacao();
             $('#eb-hash').prop('disabled', true);
             $('#eb-info').text('');
             $('#eb-saldo, #eb-entradas, #eb-saidas, #eb-resultado').text('–').attr('class', '');
