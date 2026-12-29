@@ -91,7 +91,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     </table>
                 </div>
                 <div class="box-footer eb-sub">
-                    O extrato é atualizado automaticamente pelo Open Finance às 04:00, 10:00 e 14:00. Lançamentos <em>pendentes</em> ainda não foram
+                    O extrato é atualizado automaticamente pelo Open Finance às 04:00, 04:30, 10:00, 10:30 e 14:00. Lançamentos <em>pendentes</em> ainda não foram
                     efetivados pelo banco e não entram nos totais.
                 </div>
             </div>

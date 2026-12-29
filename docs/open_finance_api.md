@@ -6,7 +6,7 @@ pelo endereço dele. Não tem relação com o MaestriaTech ERP nem com as contas
 - Endereço: `<endereço do portal MaestriaTech>/api/open_finance/...` (local: `http://localhost/maestriatech/api/open_finance/...`).
 - Código: `application/controllers/Open_finance_api.php`; token em `open_finance_tokens` (`sql/2026-12-14_open_finance_api_tokens.sql`).
 - Só lê o que a rotina automática grava (`php index.php crons open_finance`, a cada 30 minutos): busca o extrato às
-  04h, 10h e 14h e, na conta que acabou de ser liberada pelo banco, logo na primeira passada. A única chamada à
+  04h, 10h e 14h (e de novo cerca de 30 minutos depois de cada pedido ao banco, às 04h e às 10h) e, na conta que acabou de ser liberada pelo banco, logo na primeira passada. A única chamada à
   TecnoSpeed feita pela API é o cadastro de uma conta nova.
 
 ## Antes de usar

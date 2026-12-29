@@ -10,7 +10,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
  *   o que ela gravou), com as regras da TecnoSpeed (bloqueou a conta da Xkey em 23/11/2026 por excesso de chamadas):
  *     . conta aguardando o consentimento ou a liberação do banco: confere a cada 30 minutos (uma chamada) e, assim que
  *       liberar, já traz o extrato;
- *     . conta liberada: busca nos HORARIOS (04:00, 10:00 e 14:00), uma vez por horário;
+ *     . conta liberada: busca nos HORARIOS (04:00, 10:00 e 14:00) e de novo na execução seguinte ao pedido ao banco (releitura_pendente);
  *     . protocolo de extrato no máximo a cada 6 horas por conta (zera à meia-noite); recusa da TecnoSpeed põe a conta
  *       em pausa (pausa_ate) para não repetir a cada 30 minutos;
  *     . o saldo só é lido depois do nextUpdate da leitura anterior (o banco atualiza a cada 6 horas).
@@ -30,6 +30,9 @@ class Open_finance_xkey {
     const DIAS_PRIMEIRA = 90;
     const DIAS_FOLGA = 3;
     const HORAS_PROTOCOLO = 6;
+    // Minutos depois do pedido ao banco (protocolo, assíncrono) em que o extrato é lido de novo: a leitura feita junto com o
+    // pedido ainda traz os dados antigos (os Pix da noite só entravam no horário seguinte)
+    const MINUTOS_RELEITURA = 20;
     const TRAVA_LIMITE = 'maestriatech_open_finance_contas';
     const TRAVA_ROTINA = 'maestriatech_open_finance_rotina';
     // situacao_banco da conta revogada pelo cliente na API (inativa, vaga liberada; ver revogar/reativar_revogada)
@@ -1194,7 +1197,7 @@ class Open_finance_xkey {
         }
         $liberada = $conta->situacao_banco === 'LIBERADO';
         if ($liberada && $conta->ultima_sinc && $conta->sinc_situacao === 'O' && strtotime($conta->ultima_sinc) >= self::horario_automatico($agora)
-            && !self::primeiro_extrato_pendente($conta, $agora)) {
+            && !self::primeiro_extrato_pendente($conta, $agora) && !self::releitura_pendente($conta, $agora)) {
             return null;
         }
 
@@ -1245,6 +1248,18 @@ class Open_finance_xkey {
             // ATIVO (ou sem a situação informada, com o openfinanceId): já busca o extrato nesta execução
         }
         return $this->sincronizar($conta, $agora);
+    }
+
+    /**
+     * O banco já teve tempo de atender o último pedido (protocolo) e o extrato ainda não foi lido depois dele? Uma leitura
+     * a mais por pedido, na execução seguinte da rotina (30 minutos), sem pedir de novo ao banco.
+     */
+    public static function releitura_pendente($conta, $agora)
+    {
+        $pedido = $conta->protocolo_em ? strtotime($conta->protocolo_em) : false;
+        $lido = $conta->ultima_sinc ? strtotime($conta->ultima_sinc) : false;
+        $pronto = $pedido + self::MINUTOS_RELEITURA * 60;
+        return $pedido && $agora - $pedido < self::HORAS_PROTOCOLO * 3600 && $agora >= $pronto && (!$lido || $lido < $pronto);
     }
 
     /**
@@ -1311,13 +1326,18 @@ class Open_finance_xkey {
         $protocolo = $conta->protocolo_id;
         $ativo = $conta->protocolo_em && strtotime($conta->protocolo_em) > $agora - self::HORAS_PROTOCOLO * 3600
             && date('Y-m-d', strtotime($conta->protocolo_em)) === $fim;
-        if (!$ativo) {
+        // Pedido recusado no horário por ter menos de 6 horas (segundos de diferença, ou o do MaestriaTech ERP): fica sem
+        // protocolo_id e a releitura pede mais uma vez
+        $repetir_pedido = $ativo && !$conta->protocolo_id && self::releitura_pendente($conta, $agora);
+        if (!$ativo || $repetir_pedido) {
             $r = $this->ts()->requisitar('POST', '/statement/openfinance', $conta->cnpj_pagador, array(
                 'accountHash' => $conta->account_hash, 'today' => false, 'dateStart' => $inicio, 'dateEnd' => $fim, 'statementType' => 'BANK'));
             if ($r['erro'] !== '') {
                 if (Tecnospeed_open_finance::limite_protocolo($r['motivo'])) {
                     // Protocolo já pedido há menos de 6 horas (ex.: pelo SAX Web ERP): vale o que existe
-                    $this->CI->of_contas->alterar($conta->id, array('protocolo_em' => date('Y-m-d H:i:s', $agora)));
+                    if (!$repetir_pedido) {
+                        $this->CI->of_contas->alterar($conta->id, array('protocolo_id' => null, 'protocolo_em' => date('Y-m-d H:i:s', $agora)));
+                    }
                 } else {
                     $situacao = $this->situacao_banco($r['motivo']);
                     if ($situacao) {
