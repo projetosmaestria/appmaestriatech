@@ -223,11 +223,6 @@ function iniciar_modal_chamado() {
 		abrir($(this).attr('data-tarefa'));
 	});
 
-	function aviso_rapido(texto) {
-		if(window.Swal)
-			Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: texto, showConfirmButton: false, timer: 2500 });
-	}
-
 	function abrir(id) {
 		atual = null;
 		recarregar_quadro = false;
@@ -293,10 +288,6 @@ function iniciar_modal_chamado() {
 		preencher_lista($('#km_pessoas'), [['Responsável', c.responsavel], ['Programador', c.desenvolvedor], ['Solicitante', c.dono], ['Unidade', c.unidade]]);
 		preencher_lista($('#km_prazos'), [['Previsão', c.previsao || 'Sem previsão', c.atrasado], ['Início', c.inicio], ['Finalização', c.finalizacao], ['Esforço apontado', c.esforco + 'h'], ['Projeto', c.projeto]]);
 
-		preencher_conversa();
-		preencher_anexos();
-		preencher_historico();
-
 		$('#km_carregando').hide();
 		$('#km_conteudo').show();
 
@@ -309,6 +300,11 @@ function iniciar_modal_chamado() {
 			preparar_apontamento();
 			medir_descricao();
 		}
+
+		// Por último: a divisão em páginas depende da altura do restante do modal.
+		preencher_conversa();
+		preencher_anexos();
+		preencher_historico();
 	}
 
 	// Só mede com o modal visível: o "Mostrar tudo" aparece quando o texto passa da altura.
@@ -361,18 +357,122 @@ function iniciar_modal_chamado() {
 		return arquivo.tipo == 'video' ? $('<video controls preload="metadata">').attr('src', arquivo.url).add($link) : $link;
 	}
 
-	function preencher_conversa() {
-		var $aba = $('#km_aba_conversa').empty();
-		var dia = '';
-		$('#km_qtd_conversa').text(atual.conversa.length);
-		if(!atual.conversa.length)
-			$aba.append($('<p class="km-vazio">').text('Nenhuma resposta ainda.'));
+	/* ---- Paginação das abas: a lista não passa do fim da coluna lateral (Prazos e esforço) ---- */
 
-		$.each(atual.conversa, function(i, m) {
-			if(m.dia != dia) {
-				dia = m.dia;
-				$aba.append($('<div class="km-dia">').append($('<span>').text(dia)));
-			}
+	var ALTURA_MINIMA = 240, ALTURA_COLUNA_UNICA = 480, ALTURA_PAGINADOR = 40;
+
+	function montar_aba(id, itens, vazio) {
+		var $aba = $('#' + id).empty();
+		if(!itens.length) {
+			$aba.append($('<p class="km-vazio">').text(vazio));
+			return;
+		}
+		$('<div class="km-lista">').append(itens).appendTo($aba);
+		$('<div class="km-paginador">')
+			.append('<button type="button" class="btn btn-default btn-xs" data-passo="-1"><i class="fa fa-chevron-left"></i> Anterior</button>')
+			.append('<span></span>')
+			.append('<button type="button" class="btn btn-default btn-xs" data-passo="1">Próxima <i class="fa fa-chevron-right"></i></button>')
+			.hide().appendTo($aba);
+		$aba.data('inicio', 0);
+		paginar($aba);
+	}
+
+	function altura_disponivel($aba) {
+		if($('#km_conteudo').css('flex-direction') == 'column')
+			return ALTURA_COLUNA_UNICA;
+		var fim = $modal.find('.km-lateral .km-cartao').last()[0].getBoundingClientRect().bottom;
+		return Math.max(ALTURA_MINIMA, Math.floor(fim - $aba[0].getBoundingClientRect().top));
+	}
+
+	// Divide pela altura real de cada item. Só mede a aba à mostra; as outras são divididas ao abrir.
+	function paginar($aba) {
+		var $itens = $aba.find('.km-item');
+		if(!$itens.length || !$aba.is(':visible'))
+			return;
+
+		$itens.show().find('.km-balao').css({ maxHeight: '', overflowY: '' });
+		$itens.children('.km-dia').show();
+		var medidas = $itens.map(function() {
+			var $dia = $(this).children('.km-dia');
+			var altura_dia = $dia.length ? $dia.outerHeight(true) : 0;
+			return { altura: this.offsetHeight - altura_dia, dia: $dia.text(), altura_dia: altura_dia };
+		}).get();
+
+		function dividir(limite) {
+			var paginas = [], usado = 0;
+			$.each(medidas, function(i, m) {
+				var altura = m.altura + (i && medidas[i - 1].dia == m.dia ? 0 : m.altura_dia);
+				if(!i || usado + altura > limite) {
+					paginas.push(i);
+					usado = m.altura + m.altura_dia;
+				} else {
+					usado += altura;
+				}
+			});
+			return paginas;
+		}
+
+		var limite = altura_disponivel($aba);
+		var paginas = dividir(limite);
+		if(paginas.length > 1) {
+			limite -= ALTURA_PAGINADOR;
+			paginas = dividir(limite);
+		}
+
+		// Mensagem mais alta que a página inteira: rola dentro do próprio balão.
+		$.each(medidas, function(i, m) {
+			if(m.altura + m.altura_dia > limite)
+				$itens.eq(i).find('.km-balao').css({ maxHeight: limite - m.altura_dia - 12, overflowY: 'auto' });
+		});
+
+		$aba.data({ paginas: paginas, medidas: medidas });
+		// Altura fixa: os botões não mudam de lugar de uma página para a outra.
+		$aba.find('.km-lista').css('min-height', paginas.length > 1 ? limite : '');
+		mostrar_pagina($aba);
+	}
+
+	// A página é a que contém o item 'inicio': ao redividir, a pessoa continua no trecho que estava lendo.
+	function mostrar_pagina($aba) {
+		var paginas = $aba.data('paginas'), medidas = $aba.data('medidas'), inicio = $aba.data('inicio');
+		var atual = 0;
+		$.each(paginas, function(p, primeiro) { if(primeiro <= inicio) atual = p; });
+		var de = paginas[atual], ate = atual + 1 < paginas.length ? paginas[atual + 1] : medidas.length;
+
+		$aba.find('.km-item').each(function(i) {
+			var mostra = i >= de && i < ate;
+			$(this).toggle(mostra).children('.km-dia').toggle(i == de || !i || medidas[i - 1].dia != medidas[i].dia);
+			if(!mostra)
+				$(this).find('video').each(function() { this.pause(); });
+		});
+
+		$aba.data('pagina', atual);
+		var $paginador = $aba.find('.km-paginador').toggle(paginas.length > 1);
+		$paginador.find('span').text('Página ' + (atual + 1) + ' de ' + paginas.length);
+		$paginador.find('[data-passo="-1"]').prop('disabled', atual == 0);
+		$paginador.find('[data-passo="1"]').prop('disabled', atual == paginas.length - 1);
+	}
+
+	$modal.on('click', '.km-paginador button', function() {
+		var $aba = $(this).closest('.tab-pane');
+		$aba.data('inicio', $aba.data('paginas')[$aba.data('pagina') + Number($(this).data('passo'))]);
+		mostrar_pagina($aba);
+	});
+
+	function paginar_aba_aberta() {
+		paginar($modal.find('.tab-pane.active'));
+	}
+	$modal.on('shown.bs.tab', paginar_aba_aberta);
+	// O espaço muda ao abrir o modal, expandir a descrição, anexar arquivos, aumentar a resposta ou redimensionar a tela.
+	if(window.ResizeObserver) {
+		var observador = new ResizeObserver(paginar_aba_aberta);
+		$modal.find('.km-secao, #km_resposta, .km-lateral').each(function() { observador.observe(this); });
+	} else {
+		$modal.on('shown.bs.modal', paginar_aba_aberta);
+	}
+
+	function preencher_conversa() {
+		$('#km_qtd_conversa').text(atual.conversa.length);
+		montar_aba('km_aba_conversa', $.map(atual.conversa, function(m) {
 			var $avatar = $('<div class="km-avatar">').attr('title', m.autor);
 			if(m.foto)
 				$avatar.append($('<img alt="">').attr('src', m.foto));
@@ -389,38 +489,34 @@ function iniciar_modal_chamado() {
 			if(m.arquivos.length)
 				$balao.append($('<div class="km-arquivos">').append($.map(m.arquivos, function(a) { return elemento_arquivo(a).get(); })));
 
-			$aba.append($('<div class="km-msg">').toggleClass('do-solicitante', m.solicitante).toggleClass('is-internal', m.interno).append($avatar, $balao));
-		});
+			return $('<div class="km-item">')
+				.append($('<div class="km-dia">').append($('<span>').text(m.dia)))
+				.append($('<div class="km-msg">').toggleClass('do-solicitante', m.solicitante).toggleClass('is-internal', m.interno).append($avatar, $balao));
+		}), 'Nenhuma resposta ainda.');
 	}
 
 	function preencher_anexos() {
-		var $aba = $('#km_aba_anexos').empty();
-		var qtd = 0;
+		var itens = [];
 		$.each(atual.conversa, function(i, m) {
 			$.each(m.arquivos, function(j, a) {
-				qtd++;
-				$aba.append($('<div class="km-linha">')
+				itens.push($('<div class="km-item km-linha">')
 					.append($('<div>')
 						.append(a.removido ? $('<span class="text-muted">').text(a.nome + ' (removido)') : $('<a target="_blank" rel="noopener">').attr('href', a.url).text(a.nome))
 						.append($('<br>')).append($('<small>').text(m.autor + ' · ' + m.dia + ' ' + m.hora + (m.interno ? ' · Interno' : ''))))
 					.append(a.removido ? null : $('<a class="btn btn-default btn-xs" download title="Baixar"><i class="fa fa-download"></i></a>').attr('href', a.url)));
 			});
 		});
-		$('#km_qtd_anexos').text(qtd);
-		if(!qtd)
-			$aba.append($('<p class="km-vazio">').text('Nenhum anexo.'));
+		$('#km_qtd_anexos').text(itens.length);
+		montar_aba('km_aba_anexos', itens, 'Nenhum anexo.');
 	}
 
 	function preencher_historico() {
-		var $aba = $('#km_aba_historico').empty();
 		$('#km_qtd_historico').text(atual.historico.length);
-		if(!atual.historico.length)
-			$aba.append($('<p class="km-vazio">').text('Nenhuma mudança de status registrada.'));
-		$.each(atual.historico, function(i, h) {
-			$aba.append($('<div class="km-linha">').append($('<div>')
+		montar_aba('km_aba_historico', $.map(atual.historico, function(h) {
+			return $('<div class="km-item km-linha">').append($('<div>')
 				.append($('<strong>').text(h.status)).append($('<br>'))
-				.append($('<small>').text((h.responsavel || '—') + (h.obs ? ' · ' + h.obs : '')))).append($('<small>').text(h.data)));
-		});
+				.append($('<small>').text((h.responsavel || '—') + (h.obs ? ' · ' + h.obs : '')))).append($('<small>').text(h.data));
+		}), 'Nenhuma mudança de status registrada.');
 	}
 
 	/* ---- Resposta com anexos ---- */
@@ -548,7 +644,7 @@ function iniciar_modal_chamado() {
 			if(r.parcial)
 				avisoSwal(r.data, 'warning');
 			else
-				aviso_rapido(r.data);
+				avisoSwal(r.data, 'success');
 			preparar_resposta();
 			$modal.find('a[href="#km_aba_conversa"]').tab('show');
 			carregar(id, false);
@@ -568,7 +664,7 @@ function iniciar_modal_chamado() {
 				avisoSwal((r && r.data) || 'Não foi possível salvar a alteração.', 'error');
 			else {
 				recarregar_quadro = true;
-				aviso_rapido(texto);
+				avisoSwal(texto, 'success');
 			}
 		}).fail(function() {
 			avisoSwal('Não foi possível salvar a alteração.', 'error');

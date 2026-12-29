@@ -140,8 +140,10 @@ $post_max_bytes = (int) $post_max * ($unidade !== false ? pow(1024, $unidade + 1
   .km-destino { font-size: 12px; margin-left: auto; }
   .km .tab-content { padding-top: 12px; }
   .km-vazio { padding: 14px 4px; margin: 0; color: #777; }
-  .km-dia { margin: 14px 0 10px; border-bottom: 1px solid #e5e8eb; line-height: 0; text-align: center; }
-  .km-dia:first-child { margin-top: 6px; }
+  .km-lista { display: flex; flex-direction: column; }
+  .km-item { flex: none; }
+  .km-paginador { display: flex; align-items: center; justify-content: center; gap: 12px; height: 40px; padding-top: 8px; border-top: 1px solid #e5e8eb; font-size: 12px; color: #777; }
+  .km-dia { margin: 10px 0 12px; border-bottom: 1px solid #e5e8eb; line-height: 0; text-align: center; }
   .km-dia span { padding: 0 10px; background: #fff; color: #777; font-size: 12px; font-weight: 600; }
   .km-msg { display: flex; gap: 10px; margin-bottom: 12px; }
   .km-avatar { flex: 0 0 34px; height: 34px; border-radius: 50%; overflow: hidden; background: #3c8dbc; color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
@@ -159,7 +161,7 @@ $post_max_bytes = (int) $post_max * ($unidade !== false ? pow(1024, $unidade + 1
   .km-arquivo.removido { color: #999; text-decoration: line-through; }
   .km-miniatura { display: block; width: 130px; height: 90px; border: 1px solid #d2d6de; border-radius: 4px; overflow: hidden; background: #f9fafc; }
   .km-miniatura img { width: 100%; height: 100%; object-fit: cover; }
-  .km-arquivos video { width: 100%; max-width: 420px; max-height: 280px; background: #000; border-radius: 4px; }
+  .km-arquivos video { width: 100%; max-width: 420px; height: 236px; background: #000; border-radius: 4px; }
   .km-linha { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid #e5e8eb; }
   .km-linha > div { flex: 1; min-width: 0; word-wrap: break-word; }
   .km-linha small { color: #777; }
@@ -189,7 +191,7 @@ $post_max_bytes = (int) $post_max * ($unidade !== false ? pow(1024, $unidade + 1
   body.dark-mode #detalhesTarefaModal .nav-tabs > li.active > a { background-color: #2d2d2d; border-color: #404040 #404040 transparent; color: #eee; }
   body.dark-mode #detalhesTarefaModal .nav-tabs > li:not(.active) > a:hover { background-color: #2d2d2d; border-color: transparent; }
   body.dark-mode #detalhesTarefaModal .close { color: #ccc; text-shadow: none; }
-  body.dark-mode .km-dia, body.dark-mode .km-linha { border-color: #404040; }
+  body.dark-mode .km-dia, body.dark-mode .km-linha, body.dark-mode .km-paginador { border-color: #404040; }
   body.dark-mode .km-dia span { background: #262626; color: #aaa; }
   body.dark-mode .km-cartao dt, body.dark-mode .km-linha small, body.dark-mode .km-balao-topo small, body.dark-mode .km-timer .inicio-apontamento { color: #aaa; }
 </style>

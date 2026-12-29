@@ -53,7 +53,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
                 <?php if (isset($filtros['filtro_unidades'][$quadros_sel])) { ?>
                   <?php $this->load->view('admin/kanban/_unidades', array('filtro' => $filtros['filtro_unidades'][$quadros_sel])); ?>
                 <?php } ?>
-                <div class="form-group">
+                <div class="form-group kanban-filter-botoes">
                   <button type="submit" class="btn btn-primary"><i class="fa fa-search"></i> Filtrar</button>
                   <a href="<?php echo $board_url($quadros_sel); ?>" class="btn btn-default" title="Voltar para os meus chamados">Limpar</a>
                 </div>
@@ -193,6 +193,10 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
   }
   .kanban-filter-row .form-group {
     margin: 0 12px 0 0;
+  }
+  .kanban-filter-botoes {
+    display: flex;
+    gap: 10px;
   }
   .kanban-filter-row label {
     display: block;
