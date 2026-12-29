@@ -5,7 +5,7 @@ if (!empty($hide_when_empty) && !$chamados_atrasados) {
     return;
 }
 ?>
-<div class="box <?php echo $chamados_atrasados ? 'box-danger' : 'box-default'; ?> <?php echo $collapsed ? 'collapsed-box' : ''; ?>">
+<div id="kanban_atrasados" class="box <?php echo $chamados_atrasados ? 'box-danger' : 'box-default'; ?> <?php echo $collapsed ? 'collapsed-box' : ''; ?>">
   <div class="box-header with-border">
     <h3 class="box-title"><i class="fa fa-exclamation-triangle text-red"></i> <?php echo html_escape($titulo); ?></h3>
     <div class="box-tools pull-right">

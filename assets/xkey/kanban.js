@@ -99,6 +99,52 @@ function iniciar_limite_colunas() {
 	});
 }
 
+// Atualiza os cards pelo que está gravado, sem recarregar a página: mantém a rolagem e as colunas abertas em "Mostrar +".
+var kanban_sincronizacao = 0;
+function sincronizar_colunas() {
+	var numero = ++kanban_sincronizacao;
+	function recarregar() { window.location.reload(); }
+
+	$.ajax({ url: window.location.href.split('#')[0], type: 'GET', dataType: 'html', cache: false }).done(function(html) {
+		if(numero != kanban_sincronizacao)
+			return;
+		if(kanban_arrastando) {
+			setTimeout(sincronizar_colunas, 1000);
+			return;
+		}
+		var $novo = $(new DOMParser().parseFromString(html, 'text/html'));
+		var $colunas = $('.connectedSortable');
+		// Sessão encerrada ou colunas diferentes: só a página inteira resolve.
+		if(!$colunas.length || $novo.find('.connectedSortable').length != $colunas.length)
+			return recarregar();
+
+		$colunas.each(function() {
+			$(this).empty().append($novo.find('.connectedSortable[data-coluna="' + $(this).attr('data-coluna') + '"]').children('.kanban-task'));
+		});
+		atualizar_contadores_colunas();
+		if(!sincronizar_atrasados($novo.find('#kanban_atrasados')))
+			recarregar();
+	}).fail(recarregar);
+}
+
+// Tira da lista de atrasados quem saiu dela. Devolve false quando entrou alguém novo (os botões da linha são ligados ao abrir a página).
+function sincronizar_atrasados($novo) {
+	var $painel = $('#kanban_atrasados');
+	var linhas = {};
+	$novo.find('tbody tr').each(function() { linhas[$(this).find('a').first().attr('href')] = $(this).children(); });
+	$painel.find('tbody tr').each(function() {
+		var $celulas = linhas[$(this).find('a').first().attr('href')];
+		if(!$celulas)
+			$(this).remove();
+		else
+			$(this).children().eq(2).text($celulas.eq(2).text());
+	});
+	var total = $painel.find('tbody tr').length;
+	$painel.find('.box-tools .label').text(total);
+	$painel.toggle(total > 0);
+	return total == $novo.find('tbody tr').length;
+}
+
 function atualizar_contadores_colunas() {
 	$('.quadros .card-row').each(function() {
 		var total = $(this).find('.connectedSortable > .kanban-task').length;
@@ -703,7 +749,12 @@ function iniciar_modal_chamado() {
 		salvando_andamento = true;
 		$('#km_status, #km_prioridade').prop('disabled', true);
 		preencher_etiquetas();
-		avisoSwal(texto, 'success');
+		recarregar_quadro = true;
+		// OK no aviso fecha o chamado e volta para o quadro já atualizado.
+		avisoSwal(texto, 'success').then(function(escolha) {
+			if((!escolha || escolha.isConfirmed) && atual && atual.chamado === chamado)
+				$modal.modal('hide');
+		});
 
 		function desfazer(motivo) {
 			$.extend(chamado, antes);
@@ -720,25 +771,31 @@ function iniciar_modal_chamado() {
 			try { r = resposta ? $.parseJSON(resposta) : { erro: false }; } catch(e) { /* resposta fora do formato: trata como erro */ }
 			if(!r || r.erro)
 				desfazer(r && r.data);
-			else
-				recarregar_quadro = true;
 		}).fail(function() {
 			desfazer();
 		}).always(function() {
 			salvando_andamento = false;
-			// Fechou o modal antes de terminar de gravar: o quadro recarrega agora.
-			if(!$modal.hasClass('in'))
-				atualizar_quadro();
 			// Relê do servidor: mostra o que ficou gravado, inclusive quando a mudança foi recusada.
-			else if(atual && atual.chamado.id == id)
+			if($modal.hasClass('in') && atual && atual.chamado.id == id)
 				carregar(id, false);
+			else
+				sincronizar_colunas();
 		});
 	}
 
-	// Status ou prioridade mudou: o card pode ter trocado de coluna.
+	// O card vai na hora para a coluna do status; quando a gravação termina, as colunas são conferidas com o servidor.
 	function atualizar_quadro() {
-		if(recarregar_quadro && !salvando_andamento)
-			window.location.reload();
+		if(!recarregar_quadro || !atual)
+			return;
+		recarregar_quadro = false;
+		var $card = $('.kanban-task[data-tarefa="' + atual.chamado.id + '"]');
+		var $destino = $('.connectedSortable[data-status="' + atual.chamado.status_id + '"]').first();
+		if($destino.length && !$card.parent().is($destino)) {
+			$card.appendTo($destino);
+			atualizar_contadores_colunas();
+		}
+		if(!salvando_andamento)
+			sincronizar_colunas();
 	}
 
 	$('#km_status').on('change', function() {

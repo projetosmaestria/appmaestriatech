@@ -102,7 +102,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
                 <?php } ?>
               </div>
               <div class="card-body">
-                <section class="connectedSortable" data-coluna="<?php echo $coluna['id'] ?>">
+                <section class="connectedSortable" data-coluna="<?php echo $coluna['id'] ?>" data-status="<?php echo (int) $coluna['status'] ?>">
 
                   <?php foreach ($coluna['tarefas'] as $tarefa) {
                       // Não exibir chamado se pertencer a unidade não permitida ao usuário
