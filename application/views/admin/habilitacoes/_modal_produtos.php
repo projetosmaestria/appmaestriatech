@@ -240,7 +240,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 // Um botão só: o painel mostra o token da API e, abaixo, as contas já cadastradas pela API
                 botoes.append($('<button type="button" class="btn btn-default btn-xs js-of-contas" data-foco="api"><i class="fa fa-key"></i> Ver Token API</button>'));
             }
-            botoes.append($('<button type="button" class="btn btn-default btn-xs js-app"><i class="fa fa-plug"></i> Dados do APP</button>'));
+            botoes.append($('<button type="button" class="btn btn-default btn-xs js-app"><i class="fa fa-plug"></i> Dados da API</button>'));
             if (item.historico.length) {
                 botoes.append($('<button type="button" class="btn btn-link btn-xs js-historico"></button>').text('Histórico (' + item.historico.length + ')'));
             }
@@ -463,7 +463,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             var inst = !!item.instalavel;
             var painel = $('<div></div>');
             var form = $('<form class="habil-app-form" autocomplete="off"></form>');
-            form.append(el('div', 'habil-of-subtitulo', 'Dados do APP / API'));
+            form.append(el('div', 'habil-of-subtitulo', 'Dados da API'));
             form.append(el('p', 'text-muted habil-of-info', inst
                 ? 'Produto do sistema (marcado em Produtos > Permite instalar o sistema): API única (https://api.maestriatech.com.br), com o prefixo do banco e o IP do servidor do cliente.'
                 : 'URL do node e token da API deste produto.'));
@@ -492,9 +492,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                 }
             }
             if (ativa) {
-                rodape.append($('<button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-check"></i> Salvar dados do APP</button>'));
+                rodape.append($('<button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-check"></i> Salvar dados da API</button>'));
             } else {
-                rodape.append(el('span', 'text-muted habil-of-info', 'Produto desabilitado: reabilite para alterar os dados do APP.'));
+                rodape.append(el('span', 'text-muted habil-of-info', 'Produto desabilitado: reabilite para alterar estes dados.'));
             }
             form.append(rodape);
             painel.append(form);
@@ -609,7 +609,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
             $.post(urlBase + 'salvar_dados_app', dados, null, 'json')
                 .done(function(r) { aposGravar(r.msg); })
                 .fail(function(xhr) {
-                    erro.text(msgErro(xhr, 'Não foi possível salvar os dados do APP.'));
+                    erro.text(msgErro(xhr, 'Não foi possível salvar os dados.'));
                     botao.prop('disabled', false);
                 });
         });
@@ -647,7 +647,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     .done(function(r) {
                         if (!r || !r.ok) { avisarToken('error', (r && r.mensagem) || 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.'); botao.prop('disabled', false); return; }
                         aposGravar('Token da API gerado e gravado.');
-                        avisarToken('success', 'O token da API de ' + item.produto + ' foi gerado e gravado nos Dados do APP. O anterior deixou de valer.');
+                        avisarToken('success', 'O token da API de ' + item.produto + ' foi gerado e gravado na habilitação. O anterior deixou de valer.');
                     })
                     .fail(function(xhr) { avisarToken('error', msgErro(xhr, 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.')); botao.prop('disabled', false); });
                 return;
@@ -679,7 +679,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
                     if (!r || !r.ok) { avisarToken('error', (r && r.mensagem) || 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.'); return; }
                     // O servidor já gravou token, prefixo e IP na habilitação: recarrega os cards
                     aposGravar('Token da API gerado e gravado.');
-                    avisarToken('success', 'O token da API foi gerado no banco do cliente e gravado nos Dados do APP de ' + item.produto + ' (prefixo ' + r.prefixo + ', IP ' + r.ip + ').');
+                    avisarToken('success', 'O token da API foi gerado no banco do cliente e gravado na habilitação de ' + item.produto + ' (prefixo ' + r.prefixo + ', IP ' + r.ip + ').');
                 })
                 .fail(function(xhr) { avisarToken('error', msgErro(xhr, 'O servidor não respondeu como esperado. Tente de novo em alguns instantes.')); })
                 .always(function() { botao.prop('disabled', false).html('<i class="fa fa-key"></i> Gerar token'); });

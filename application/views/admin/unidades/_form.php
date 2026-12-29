@@ -161,7 +161,7 @@ $campo = function ($nome, $rotulo, $obrigatorio, $atributos = '') use ($valores,
                             <?php if (!empty($pode_habilitacoes)) { ?>
                                 <div class="unidade-integracoes">
                                     <div class="text-muted small">Produtos da filial</div>
-                                    <a href="<?php echo base_url('habilitacoes/historico/' . (int) $unidade->id . '?gerenciar=1') ?>" title="Habilitações > Gerenciar produtos: URL do node, token da API, prefixo e IP do banco, Gerar token da API, Implantar base e token de contratação"><i class="fa fa-th"></i> Produtos, dados do APP e tokens</a>
+                                    <a href="<?php echo base_url('habilitacoes/historico/' . (int) $unidade->id . '?gerenciar=1') ?>" title="Habilitações > Gerenciar produtos: URL do node, token da API, prefixo e IP do banco, Gerar token da API, Implantar base e token de contratação"><i class="fa fa-th"></i> Produtos, API e tokens</a>
                                 </div>
                             <?php } ?>
                             <?php if ($integracoes) { ?>

@@ -826,7 +826,7 @@ class Habilitacoes extends Admin_Controller {
             return;
         }
         if ($habilitacao->status !== 'S') {
-            $this->responder_json(array('erro' => true, 'msg' => 'Só produtos ativos podem ter os dados do APP alterados.'), 422);
+            $this->responder_json(array('erro' => true, 'msg' => 'Só produtos ativos podem ter os dados da API alterados.'), 422);
             return;
         }
         $instalavel = in_array((int) $habilitacao->id_produto, $this->produtos_instalaveis(), true);
@@ -852,7 +852,7 @@ class Habilitacoes extends Admin_Controller {
             }
         }
         if (!$alterados) {
-            $this->responder_json(array('erro' => false, 'msg' => 'Nada mudou nos dados do APP.'));
+            $this->responder_json(array('erro' => false, 'msg' => 'Nada mudou nos dados da API.'));
             return;
         }
         $dados['data_atualizacao'] = date('Y-m-d H:i:s');
@@ -860,8 +860,8 @@ class Habilitacoes extends Admin_Controller {
         $this->db->update('habilitacoes_produto', $dados, array('id_cliente' => (int) $habilitacao->id_cliente, 'id_produto' => (int) $habilitacao->id_produto));
         // Sem os valores na auditoria (o token é credencial): só os campos que mudaram
         $this->ion_auth->create_auditoria(array('user_id' => (int) $this->session->userdata('user_id'), 'empresa_id' => (int) $this->session->userdata('empresa_id'), 'controlador' => 'habilitacoes', 'metodo' => 'salvar_dados_app',
-            'obs' => 'Dados do APP de ' . $habilitacao->cliente . ' (habilitação ' . (int) $habilitacao->id . '): ' . implode(', ', $alterados) . '.'));
-        $this->responder_json(array('erro' => false, 'msg' => 'Dados do APP salvos.'));
+            'obs' => 'Dados da API de ' . $habilitacao->cliente . ' (habilitação ' . (int) $habilitacao->id . '): ' . implode(', ', $alterados) . '.'));
+        $this->responder_json(array('erro' => false, 'msg' => 'Dados da API salvos.'));
     }
 
     private function resposta_implantacao($status, $dados)
