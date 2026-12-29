@@ -20,7 +20,10 @@ class Open_finance_xkey {
 
     const HORARIOS = array(4, 10, 14);
     const PAGINA = 50;
-    const MAX_PAGINAS = 100;
+    // Páginas seguidas sem transação nova: a TecnoSpeed está repetindo a resposta (proteção; não há limite de páginas)
+    const PAGINAS_REPETIDAS = 3;
+    const ESPERA_REPETIR = 5;
+    const ESPERA_PROTOCOLO = 21;
     const DIAS_PRIMEIRA = 90;
     const DIAS_FOLGA = 3;
     const HORAS_PROTOCOLO = 6;
@@ -1334,7 +1337,7 @@ class Open_finance_xkey {
             }
         }
 
-        // 2ª etapa: transações do período (todas as páginas)
+        // 2ª etapa: transações do período (todas as páginas, sem limite)
         $lido = $this->transacoes($conta, $inicio, $fim, $protocolo);
         if ($lido['erro'] !== null) {
             return $this->falha($conta, $lido['erro'], $agora);
@@ -1372,7 +1375,7 @@ class Open_finance_xkey {
         }
 
         $mensagem = $lido['vazio'] ? 'Nenhuma transação no banco de ' . date('d/m/Y', strtotime($inicio)) . ' a ' . date('d/m/Y', strtotime($fim)) . '.'
-            : $g['novas'] . ' transação(ões) nova(s)' . ($g['atualizadas'] ? ', ' . $g['atualizadas'] . ' atualizada(s)' : '') . ($g['retiradas'] ? ', ' . $g['retiradas'] . ' pendente(s) retirada(s)' : '') . ($lido['truncado'] ? ' (limite de páginas: o restante vem no próximo horário)' : '') . '.';
+            : $g['novas'] . ' transação(ões) nova(s)' . ($g['atualizadas'] ? ', ' . $g['atualizadas'] . ' atualizada(s)' : '') . ($g['retiradas'] ? ', ' . $g['retiradas'] . ' pendente(s) retirada(s)' : '') . ($lido['truncado'] ? ' (leitura interrompida: a TecnoSpeed repetiu as páginas; o período será lido de novo no próximo horário)' : '') . '.';
         $campos += array('sinc_situacao' => 'O', 'sinc_mensagem' => mb_substr($mensagem, 0, 255, 'UTF-8'), 'ultima_sinc' => date('Y-m-d H:i:s', $agora),
             'pausa_ate' => null, 'situacao_banco' => 'LIBERADO');
         if (!$lido['truncado'] && !$lido['vazio']) {
@@ -1385,60 +1388,129 @@ class Open_finance_xkey {
         return $mensagem;
     }
 
-    /** Todas as páginas do período (GET /statement/transactions/openfinance; vazio: tenta pelo protocolo). */
+    /**
+     * Todas as transações do período, sem limite de páginas (GET /statement/transactions/openfinance; vazio: tenta pelo
+     * protocolo). A 1ª consulta é por página e as seguintes pelo cursor (meta.nextCursor), até ele vir nulo, como a
+     * TecnoSpeed recomenda. Sem o cursor na resposta, segue por número de página. truncado: a TecnoSpeed parou de avançar
+     * (repetiu o cursor ou as transações); o período não é dado como lido.
+     */
     private function transacoes($conta, $inicio, $fim, $protocolo)
     {
+        $rota = '/statement/transactions/openfinance?accountHash=' . rawurlencode($conta->account_hash)
+            . '&dateStart=' . $inicio . '&dateEnd=' . $fim . '&pageLimit=' . self::PAGINA;
         $lista = array();
-        for ($pagina = 1; $pagina <= self::MAX_PAGINAS; $pagina++) {
-            $r = $this->ts()->requisitar('GET', '/statement/transactions/openfinance?accountHash=' . rawurlencode($conta->account_hash)
-                . '&dateStart=' . $inicio . '&dateEnd=' . $fim . '&pageLimit=' . self::PAGINA . '&page=' . $pagina, $conta->cnpj_pagador);
+        $vistas = array();
+        $cursores = array();
+        $cursor = '';
+        $consentimento = null;
+        $sem_novidade = 0;
+        for ($pagina = 1; ; $pagina++) {
+            $posicao = $cursor !== '' ? '&cursor=' . rawurlencode($cursor) : '&page=' . $pagina;
+            $r = $this->ts()->requisitar('GET', $rota . $posicao, $conta->cnpj_pagador);
+            if ($r['erro'] !== '' && $pagina > 1 && ($r['status'] === 0 || $r['status'] >= 500)) {
+                // Falha passageira no meio da leitura: uma nova tentativa antes de perder as páginas já lidas
+                sleep(self::ESPERA_REPETIR);
+                $r = $this->ts()->requisitar('GET', $rota . $posicao, $conta->cnpj_pagador);
+            }
             if ($r['erro'] !== '') {
                 // 404 "Nenhuma transação foi encontrada": período (ou página depois da última) sem lançamentos
                 if ($r['status'] === 404 && preg_match('/nenhuma transa/iu', $r['motivo'])) {
                     if ($pagina === 1 && $protocolo) {
                         $doProtocolo = $this->transacoes_protocolo($conta, $protocolo);
-                        if ($doProtocolo) {
-                            return array('lista' => $doProtocolo, 'erro' => null, 'truncado' => false, 'vazio' => false, 'consentimento' => null);
+                        if ($doProtocolo['lista']) {
+                            return array('lista' => $doProtocolo['lista'], 'erro' => null, 'truncado' => !$doProtocolo['completo'], 'vazio' => false, 'consentimento' => null);
                         }
                     }
-                    return array('lista' => $lista, 'erro' => null, 'truncado' => false, 'vazio' => $pagina === 1, 'consentimento' => null);
+                    return array('lista' => $lista, 'erro' => null, 'truncado' => false, 'vazio' => $pagina === 1, 'consentimento' => $consentimento);
                 }
                 return array('lista' => $lista, 'erro' => $r, 'truncado' => false, 'vazio' => false, 'consentimento' => null);
             }
-            $doJson = $this->extrair($r['json']);
-            $lista = array_merge($lista, $doJson);
             $j = $r['json'];
-            $total = (int) (isset($j['totalPages']) ? $j['totalPages'] : (isset($j['pagination']['totalPages']) ? $j['pagination']['totalPages'] : (isset($j['statement']['totalPages']) ? $j['statement']['totalPages'] : 0)));
-            if (count($doJson) < self::PAGINA || ($total && $pagina >= $total)) {
-                $c = isset($j['consentExpirationDate']) ? $j['consentExpirationDate'] : (isset($j['expirationDate']) ? $j['expirationDate'] : (isset($j['consent']['expirationDate']) ? $j['consent']['expirationDate'] : ''));
-                return array('lista' => $lista, 'erro' => null, 'truncado' => false, 'vazio' => false, 'consentimento' => $c ? substr((string) $c, 0, 10) : null);
+            $doJson = $this->extrair($j);
+            $novas = self::juntar($lista, $vistas, $doJson);
+            $c = isset($j['consentExpirationDate']) ? $j['consentExpirationDate'] : (isset($j['expirationDate']) ? $j['expirationDate'] : (isset($j['consent']['expirationDate']) ? $j['consent']['expirationDate'] : ''));
+            if ($c) {
+                $consentimento = substr((string) $c, 0, 10);
+            }
+
+            $meta = isset($j['meta']) && is_array($j['meta']) ? $j['meta'] : array();
+            if ($cursor !== '' || array_key_exists('nextCursor', $meta)) {
+                $cursor = isset($meta['nextCursor']) ? (string) $meta['nextCursor'] : '';
+                $acabou = $cursor === '';
+            } else {
+                $total = self::total_paginas($j);
+                $acabou = count($doJson) < self::PAGINA || ($total && $pagina >= $total);
+            }
+            if ($acabou) {
+                return array('lista' => $lista, 'erro' => null, 'truncado' => false, 'vazio' => false, 'consentimento' => $consentimento);
+            }
+            $sem_novidade = $novas ? 0 : $sem_novidade + 1;
+            if (($cursor !== '' && isset($cursores[$cursor])) || $sem_novidade >= self::PAGINAS_REPETIDAS) {
+                return array('lista' => $lista, 'erro' => null, 'truncado' => true, 'vazio' => false, 'consentimento' => $consentimento);
+            }
+            if ($cursor !== '') {
+                $cursores[$cursor] = true;
             }
         }
-        return array('lista' => $lista, 'erro' => null, 'truncado' => true, 'vazio' => false, 'consentimento' => null);
     }
 
+    /** Acrescenta à lista as transações da página e devolve quantas ainda não tinham vindo. */
+    private static function juntar(&$lista, &$vistas, $pagina)
+    {
+        $novas = 0;
+        foreach ($pagina as $item) {
+            $lista[] = $item;
+            $id = is_array($item['raw']) && !empty($item['raw']['transactionId']) ? (string) $item['raw']['transactionId'] : md5(json_encode($item));
+            if (!isset($vistas[$id])) {
+                $vistas[$id] = true;
+                $novas++;
+            }
+        }
+        return $novas;
+    }
+
+    /** Total de páginas informado na resposta (0 sem a informação). Crédito e débito são paginados em separado: vale o maior. */
+    private static function total_paginas($j)
+    {
+        $total = 0;
+        foreach (array(array('totalPages'), array('pagination', 'totalPages'), array('statement', 'totalPages'), array('meta', 'totalPages'),
+                array('meta', 'credit', 'totalPages'), array('meta', 'debit', 'totalPages')) as $caminho) {
+            $v = $j;
+            foreach ($caminho as $k) {
+                $v = is_array($v) && isset($v[$k]) ? $v[$k] : null;
+            }
+            $total = max($total, is_scalar($v) ? (int) $v : 0);
+        }
+        return $total;
+    }
+
+    /** Transações do protocolo, sem limite de páginas: array(lista, completo). */
     private function transacoes_protocolo($conta, $protocolo)
     {
         $lista = array();
-        for ($pagina = 1; $pagina <= self::MAX_PAGINAS; $pagina++) {
+        $vistas = array();
+        for ($pagina = 1; ; $pagina++) {
             $r = $this->ts()->requisitar('GET', '/statement/openfinance/' . rawurlencode($protocolo) . '/paginated?pageLimit=' . self::PAGINA . '&page=' . $pagina, $conta->cnpj_pagador);
             if ($r['erro'] !== '') {
-                break;
+                // Página depois da última: acabou. Outra recusa: a leitura ficou pela metade
+                return array('lista' => $lista, 'completo' => $r['status'] === 404);
             }
             $j = $r['json'];
             $status = strtoupper((string) (isset($j['statement']['status']) ? $j['statement']['status'] : (isset($j['status']) ? $j['status'] : '')));
             if ($status !== '' && !in_array($status, array('SUCCESS', 'COMPLETED', 'DONE'), true)) {
-                break;
+                return array('lista' => $lista, 'completo' => false);
             }
             $doJson = $this->extrair($j);
-            $lista = array_merge($lista, $doJson);
-            $total = (int) (isset($j['totalPages']) ? $j['totalPages'] : (isset($j['pagination']['totalPages']) ? $j['pagination']['totalPages'] : 0));
+            $novas = self::juntar($lista, $vistas, $doJson);
+            $total = self::total_paginas($j);
             if (count($doJson) < self::PAGINA || ($total && $pagina >= $total)) {
-                break;
+                return array('lista' => $lista, 'completo' => true);
             }
-            sleep(21); // a consulta paginada do protocolo aceita uma chamada a cada 20 segundos
+            if (!$novas) {
+                return array('lista' => $lista, 'completo' => false);
+            }
+            sleep(self::ESPERA_PROTOCOLO); // a consulta paginada do protocolo aceita uma chamada a cada 20 segundos
         }
-        return $lista;
     }
 
     /** Transações com o lado (credit/debit) de cada uma, nos formatos conhecidos da TecnoSpeed. */

@@ -2063,6 +2063,8 @@ AND YEAR(p.termino_real) = YEAR(CURRENT_DATE()) AND p.status = 'FI' AND p.empres
             return;
         }
         @set_time_limit(0);
+        // O extrato é lido inteiro, sem limite de páginas: 40 mil transações usam cerca de 200 MB
+        @ini_set('memory_limit', '1024M');
         $this->load->library('open_finance_xkey');
         foreach ($this->open_finance_xkey->rotina() as $linha) {
             echo date('Y-m-d H:i:s') . ' ' . $linha . "\n";

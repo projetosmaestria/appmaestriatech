@@ -480,13 +480,23 @@ class Open_finance_contas_model extends CI_Model {
         }
         $retiradas = 0;
         if ($retirar_pendentes) {
-            $this->db->where(array('conta_id' => (int) $conta_id, 'pendente' => 'S', 'data >=' => $inicio, 'data <=' => $fim));
-            $chaves = array_map(function ($t) { return $t['chave']; }, $transacoes);
-            if ($chaves) {
-                $this->db->where_not_in('chave', $chaves);
+            // Compara aqui, e não num NOT IN com todas as chaves lidas (sem limite de páginas, a consulta ficaria enorme)
+            $lidas = array();
+            foreach ($transacoes as $t) {
+                $lidas[$t['chave']] = true;
             }
-            $this->db->delete(self::TABELA_TRANSACOES);
-            $retiradas = $this->db->affected_rows();
+            $sumiram = array();
+            $pendentes = $this->db->select('id, chave')->get_where(self::TABELA_TRANSACOES,
+                array('conta_id' => (int) $conta_id, 'pendente' => 'S', 'data >=' => $inicio, 'data <=' => $fim))->result();
+            foreach ($pendentes as $p) {
+                if (!isset($lidas[$p->chave])) {
+                    $sumiram[] = (int) $p->id;
+                }
+            }
+            foreach (array_chunk($sumiram, 500) as $ids) {
+                $this->db->where_in('id', $ids)->delete(self::TABELA_TRANSACOES);
+                $retiradas += $this->db->affected_rows();
+            }
         }
         $this->db->trans_complete();
         return array('novas' => $novas, 'atualizadas' => $atualizadas, 'retiradas' => $retiradas, 'ok' => $this->db->trans_status() !== false);
