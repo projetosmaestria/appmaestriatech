@@ -74,7 +74,6 @@ class Kanban extends Admin_Controller {
                 
                 $colunas = $this->kanban_model->get_colunas($quadro->id)->result_array();
 
-                $colunas_array = array();
                 $atribuicao_array = array(""=>"Todos");
 
                 if(isset($_GET['btn_filtrar'])) {
@@ -108,16 +107,20 @@ class Kanban extends Admin_Controller {
                     $unidades_busca = $unidades_permitidas_ids;
                 }
 
+                $opcionais = $this->colunas_opcionais($colunas);
+                $padrao = array();
+                foreach ($colunas as $value) {
+                    if (trim(strtolower($value['nome'])) != 'avaliado') {
+                        $padrao[] = (string) $value['id'];
+                    }
+                }
+                $validas = array_map('strval', array_merge(array_column($colunas, 'id'), array_column($opcionais, 'id')));
+                $colunas_array_sel[$quadro->id] = $this->colunas_escolhidas($quadro->id, $validas, $padrao);
+                $this->data['colunas_opcoes'][$quadro->id] = array('quadro' => $colunas, 'opcionais' => $opcionais, 'padrao' => $padrao);
+
                 foreach ($colunas as $key => $value) {
-                    $colunas_array[$value['id']] = $value['nome'];
-                    if(@isset($_GET["filtro_colunas"][$_GET["btn_filtrar"]])) {
-                        if(in_array($value['id'], $_GET["filtro_colunas"][$_GET["btn_filtrar"]])) {
-                            $colunas_array_sel[$quadro->id][] = $value['id'];
-                        }
-                    } else {
-                        if (trim(strtolower($value['nome'])) != 'avaliado') {
-                            $colunas_array_sel[$quadro->id][] = $value['id'];
-                        }
+                    if (!in_array((string) $value['id'], $colunas_array_sel[$quadro->id], true)) {
+                        continue;
                     }
 
                     if(@$filtro_usuarios_array[$quadro->id]) {
@@ -162,6 +165,28 @@ class Kanban extends Admin_Controller {
                     $quadros_return[$quadro->id]->colunas[$key] = $value;
                 }
 
+                foreach ($opcionais as $opcional) {
+                    if (!in_array($opcional['id'], $colunas_array_sel[$quadro->id], true)) {
+                        continue;
+                    }
+                    $opcional['tarefas'] = $this->kanban_model->get_tarefas_status($quadro->id, $opcional['status'], @$filtro_usuarios_array[$quadro->id], $unidades_busca)->result_array();
+
+                    // Implantação sai da coluna Aberto quando tem a própria coluna.
+                    if ($opcional['status'] === 10) {
+                        $separadas = array_column($opcional['tarefas'], 'tarefa');
+                        foreach ((array) @$quadros_return[$quadro->id]->colunas as $k => $coluna) {
+                            if ((int) $coluna['status'] === 1) {
+                                foreach ($coluna['tarefas'] as $i => $tarefa) {
+                                    if (in_array($tarefa['tarefa'], $separadas)) {
+                                        unset($quadros_return[$quadro->id]->colunas[$k]['tarefas'][$i]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    $quadros_return[$quadro->id]->colunas[] = $opcional;
+                }
+
                 foreach ($this->kanban_model->get_atribuicao($quadro->id, $unidades_busca)->result() as $atrib) {
                     $atribuicao_array[$atrib->responsavel_id] = $atrib->email;
                 }
@@ -172,15 +197,6 @@ class Kanban extends Admin_Controller {
                     'class' => 'multipleSelect',
                     'options' => $atribuicao_array,
                     'selected' => @$filtro_usuarios_array[$quadro->id]
-                );
-
-                $this->data['filtros']['filtro_colunas'][$quadro->id] = array(
-                    'name'  => 'filtro_colunas['.$quadro->id.'][]',
-                    'id'    => 'filtro_colunas-'.$quadro->id,
-                    'class' => 'multipleSelect',
-                    'multiple' => 'multiple',
-                    'options' => $colunas_array,
-                    'selected' => @$colunas_array_sel[$quadro->id]
                 );
 
                 $this->data['filtros']['filtro_unidades'][$quadro->id] = array(
@@ -228,82 +244,248 @@ class Kanban extends Admin_Controller {
         }
 	}
 
+    /**
+     * Status ativos sem coluna no quadro (ex.: Suspenso), oferecidos como colunas opcionais. O id é "s" + status.
+     * Implantação (10) fica na coluna Aberto enquanto a coluna dela não é escolhida.
+     */
+    private function colunas_opcionais($colunas)
+    {
+        $com_coluna = array();
+        foreach ($colunas as $coluna) {
+            // Coluna sem status mostra chamados de qualquer status: uma coluna por status repetiria os cards.
+            if (!$coluna['status']) {
+                return array();
+            }
+            $com_coluna[] = (int) $coluna['status'];
+        }
+
+        $cores = array('#605ca8', '#00838f', '#795548', '#ad1457', '#455a64', '#2e7d32');
+        $opcionais = array();
+        foreach ($this->chamados_model->get_status()->result() as $status) {
+            if ((int) $status->status !== 1 || in_array((int) $status->id, $com_coluna, true)) {
+                continue;
+            }
+            $opcionais[] = array(
+                'id' => 's' . (int) $status->id,
+                'nome' => $status->descricao,
+                'status' => (int) $status->id,
+                'bg_cor' => $cores[count($opcionais) % count($cores)],
+                'txt_cor' => '#ffffff',
+                'btn_criar_tarefa' => '0',
+            );
+        }
+        return $opcionais;
+    }
+
+    // Colunas à mostra para o usuário: a escolha salva ou, sem escolha (ou se ela não vale mais), o padrão do quadro.
+    private function colunas_escolhidas($quadro_id, $validas, $padrao)
+    {
+        $salvas = $this->kanban_model->get_colunas_usuario($this->session->userdata('user_id'), $quadro_id);
+        $salvas = array_values(array_intersect($salvas, $validas));
+        return $salvas ? $salvas : $padrao;
+    }
+
+    // Grava as colunas do quadro escolhidas pelo usuário. Sem nenhuma marcada, volta para o padrão.
+    public function salvar_colunas()
+    {
+        if (!$this->ion_auth->logged_in() || !$this->ion_auth->has_permissao('kanban', 'index')) {
+            $this->responder_modal(true, 'Acesso não autorizado.');
+        }
+
+        $quadro_id = (int) $this->input->post('quadro');
+        if ($quadro_id <= 0 || $this->kanban_model->get_quadros($quadro_id)->num_rows() == 0) {
+            $this->responder_modal(true, 'Quadro não encontrado.');
+        }
+
+        $colunas = $this->kanban_model->get_colunas($quadro_id)->result_array();
+        $validas = array();
+        foreach (array_merge($colunas, $this->colunas_opcionais($colunas)) as $coluna) {
+            $validas[] = (string) $coluna['id'];
+        }
+
+        $escolhidas = $this->input->post('colunas');
+        $escolhidas = is_array($escolhidas) ? array_filter($escolhidas, 'is_string') : array();
+        $this->kanban_model->salvar_colunas_usuario(
+            $this->session->userdata('user_id'),
+            $quadro_id,
+            array_values(array_intersect($validas, $escolhidas))
+        );
+        $this->responder_modal(false, 'Colunas salvas.');
+    }
+
+    // Dados do modal do chamado (kanban.js). Só chamado da empresa da sessão e só os campos que a tela mostra.
     public function q_geral() {
-
-        $retorno = array();
-        
-        if(!isset($_POST['id'])) {
-            exit(false);
+        if (!$this->ion_auth->logged_in() || !$this->ion_auth->has_permissao('kanban', 'index')) {
+            $this->responder_modal(true, 'Você não tem permissão para acessar o Kanban.');
         }
 
-        $tarefa = $this->kanban_model->get_tarefa($_POST['id']);
-        if($tarefa->num_rows() > 0) {
-
-            // Validação de acesso à unidade da tarefa
-            if (!$this->tem_acesso_unidade($tarefa->row()->unidade_id)) {
-                $retorno['erro'] = true;
-                $retorno['data'] = "Acesso não autorizado para chamados desta unidade!";
-                exit(json_encode($retorno));
-            }
-
-            foreach ($tarefa->result() as $k => $t) {
-
-                $tarefa->result()[$k]->has_outro_apontamento['confirm'] = false;
-
-                $apontamento_ativo = $this->kanban_model->get_apontamento_ativo($t->id);
-                $tarefa->result()[$k]->apontamento_ativo['qtd'] = 0;
-                if($apontamento_ativo->num_rows() > 0) {
-
-                    $tarefa->result()[$k]->apontamento_ativo['qtd'] = $apontamento_ativo->num_rows();
-                    $tarefa->result()[$k]->apontamento_ativo['id'] = $apontamento_ativo->row()->id;
-
-                    $hora_inicio = new DateTime($apontamento_ativo->row()->data." ".$apontamento_ativo->row()->hora_inicio);
-                    $esforco = new DateTime(date("Y-m-d H:i:s"));
-                    $diff = $hora_inicio->diff($esforco);
-                    $horas = ($diff->days * 24) + $diff->format('%h');
-                    $minutos = $diff->format('%i');
-                    $segundos = $diff->format('%s');
-
-                    $tarefa->result()[$k]->apontamento_ativo['hora_inicio'] = $apontamento_ativo->row()->hora_inicio;
-                    $tarefa->result()[$k]->apontamento_ativo['horas'] = $horas;
-                    $tarefa->result()[$k]->apontamento_ativo['minutos'] = $minutos;
-                    $tarefa->result()[$k]->apontamento_ativo['segundos'] = $segundos;
-                } else {
-
-                    $has_apontamento = $this->kanban_model->get_apontamento_ativo();
-                    if($has_apontamento->num_rows() > 0) {
-                        $tarefa->result()[$k]->has_outro_apontamento['confirm'] = true;
-                        $tarefa->result()[$k]->has_outro_apontamento['id'] = $has_apontamento->row()->chamado_id;
-                    } 
-                }
-
-                $tarefa->result()[$k]->historico = $this->kanban_model->get_historico($t->id)->result();
-                $tarefa->result()[$k]->esforco = $this->get_total_esforco($t->id);
-                $tarefa->result()[$k]->anexo = $this->kanban_model->get_anexo($t->id)->result();
-            }
-
-            if($tarefa->row()->status_id == 8 || $tarefa->row()->status_id == 14)
-                $status_n_obrigatorios = $this->chamados_model->get_status_n_obrigatorios(true)->result();
-            else
-                $status_n_obrigatorios = $this->chamados_model->get_status_n_obrigatorios()->result();
-
-            foreach ($status_n_obrigatorios as $stat) {
-                $status_options[$stat->id] = $stat->descricao;
-            }
-
-            $prioridades = $this->chamados_model->get_prioridades()->result();
-            foreach ($prioridades as $pri) {
-                $prioridade_options[$pri->id] = $pri->descricao;
-            }
-
-            $retorno['erro'] = false;
-            $retorno['data'] = ['tarefa' => $tarefa->row(), 'status_options' => $status_options, 'prioridade_options' => $prioridade_options];
-        } else {
-            $retorno['erro'] = true;
-            $retorno['data'] = "Tarefa não encontrada!";
+        $id = (int) $this->input->post('id');
+        $chamado = $id ? $this->kanban_model->get_chamado_modal($id, (int) $this->session->userdata('empresa_id')) : null;
+        if (!$chamado) {
+            $this->responder_modal(true, 'Chamado não encontrado.');
         }
-        
-        exit(json_encode($retorno));
+        if (!$this->tem_acesso_unidade($chamado->unidade_id)) {
+            $this->responder_modal(true, 'Acesso não autorizado para chamados desta unidade.');
+        }
+
+        $user_id = (int) $this->session->userdata('user_id');
+        $participa = in_array($user_id, array((int) $chamado->dono_id, (int) $chamado->responsavel_id, (int) $chamado->desenvolvedor_id), true);
+        $pode = array(
+            'dialogo' => (bool) $this->ion_auth->has_permissao('chamados', 'dialogo'),
+            'anexo' => (bool) $this->ion_auth->has_permissao('chamados', 'anexo'),
+            'interno' => (bool) $this->chamados_model->usuario_ve_internos(),
+            'status' => (bool) $this->ion_auth->has_permissao('chamados', 'status'),
+            // Mesma regra de Chamados::alterar_prioridade: só quem participa do chamado.
+            'prioridade' => $participa && $this->ion_auth->has_permissao('chamados', 'alterar_prioridade'),
+            'apontar' => (bool) $this->ion_auth->has_permissao('chamados', 'apontamento_automatico_criar'),
+            'editar' => (bool) $this->ion_auth->has_permissao('chamados', 'edit'),
+        );
+
+        $historico = array();
+        foreach ($this->kanban_model->get_historico($id)->result() as $item) {
+            $historico[] = array(
+                'responsavel' => trim((string) $item->responsavel),
+                'status' => $item->status_desc,
+                'obs' => trim(strip_tags((string) $item->obs)),
+                'data' => $item->criada_em,
+            );
+        }
+
+        $caminho = array_values(array_filter(array($chamado->produto, $chamado->modulo, $chamado->categoria, $chamado->catalogo)));
+
+        $this->responder_modal(false, array(
+            'chamado' => array(
+                'id' => $id,
+                'titulo' => $chamado->titulo,
+                'descricao' => (string) $chamado->descricao,
+                'caminho' => $caminho,
+                'unidade' => $chamado->unidade,
+                'status_id' => (int) $chamado->status_id,
+                'status' => $chamado->status,
+                'prioridade_id' => (int) $chamado->prioridade_id,
+                'prioridade' => $chamado->prioridade,
+                'nivel' => $chamado->nivel,
+                'atrasado' => $chamado->data_prazo && !$chamado->data_finalizacao && $chamado->data_prazo < date('Y-m-d H:i:s'),
+                'dono' => trim((string) $chamado->dono),
+                'responsavel' => trim((string) $chamado->responsavel),
+                'desenvolvedor' => trim((string) $chamado->desenvolvedor),
+                'projeto' => $chamado->projeto,
+                'criado' => $this->data_modal($chamado->created),
+                'previsao' => $this->data_modal($chamado->data_prazo),
+                'inicio' => $this->data_modal($chamado->data_inicio),
+                'finalizacao' => $this->data_modal($chamado->data_finalizacao),
+                'esforco' => $this->get_total_esforco($id),
+            ),
+            'pode' => $pode,
+            'status_opcoes' => $this->opcoes_modal($this->chamados_model->get_status_n_obrigatorios(in_array((int) $chamado->status_id, array(8, 14), true))->result(), $chamado->status_id, $chamado->status),
+            'prioridade_opcoes' => $this->opcoes_modal($this->chamados_model->get_prioridades()->result(), $chamado->prioridade_id, $chamado->prioridade),
+            'apontamento' => $this->apontamento_modal($id),
+            'conversa' => $this->conversa_modal($id, (int) $chamado->dono_id),
+            'historico' => $historico,
+        ));
+    }
+
+    private function responder_modal($erro, $data) {
+        header('Content-Type: application/json; charset=utf-8');
+        exit(json_encode(array('erro' => $erro, 'data' => $data), JSON_PARTIAL_OUTPUT_ON_ERROR));
+    }
+
+    private function data_modal($data) {
+        return $data && strpos($data, '0000') !== 0 ? date('d/m/Y H:i', strtotime($data)) : '';
+    }
+
+    // Lista (e não objeto) para o navegador manter a ordem. A opção atual entra mesmo quando não pode mais ser escolhida.
+    private function opcoes_modal($itens, $atual_id, $atual_nome) {
+        $opcoes = array();
+        $tem_atual = false;
+        foreach ($itens as $item) {
+            $opcoes[] = array('id' => (int) $item->id, 'nome' => $item->descricao);
+            $tem_atual = $tem_atual || (int) $item->id === (int) $atual_id;
+        }
+        if (!$tem_atual) {
+            array_unshift($opcoes, array('id' => (int) $atual_id, 'nome' => $atual_nome));
+        }
+        return $opcoes;
+    }
+
+    // Apontamento aberto do usuário: neste chamado (segundos já contados) ou em outro (que impede iniciar).
+    private function apontamento_modal($chamado_id) {
+        $ativo = $this->kanban_model->get_apontamento_ativo($chamado_id)->row();
+        if ($ativo) {
+            $inicio = strtotime($ativo->data . ' ' . $ativo->hora_inicio);
+            return array(
+                'id' => (int) $ativo->id,
+                'inicio' => substr($ativo->hora_inicio, 0, 5),
+                'segundos' => max(0, time() - $inicio),
+                'outro_chamado' => null,
+            );
+        }
+        $outro = $this->kanban_model->get_apontamento_ativo()->row();
+        return array('id' => null, 'inicio' => null, 'segundos' => 0, 'outro_chamado' => $outro ? (int) $outro->chamado_id : null);
+    }
+
+    // Diálogos e anexos na mesma linha do tempo, do mais recente ao mais antigo. Os internos só vêm para a equipe
+    // (get_dialogos/get_anexos). Arquivos enviados juntos ficam em uma única mensagem, como na tela do chamado.
+    private function conversa_modal($chamado_id, $dono_id) {
+        $itens = array();
+        foreach ($this->chamados_model->get_dialogos($chamado_id)->result_array() as $d) {
+            $d['created'] = $d['data_envio'];
+            $d['arquivos'] = array();
+            $itens[] = $d;
+        }
+        $grupos = array();
+        // get_anexos vem do mais recente: invertido, os arquivos do grupo ficam na ordem de envio.
+        foreach (array_reverse($this->chamados_model->get_anexos($chamado_id)->result_array()) as $a) {
+            $chave = $a['responsavel_id'] . '|' . $a['created'] . '|' . trim((string) $a['descricao']);
+            if (!isset($grupos[$chave])) {
+                $a['arquivos'] = array();
+                $grupos[$chave] = count($itens);
+                $itens[] = $a;
+            }
+            // Arquivo grande é apagado do servidor depois do prazo: aparece como removido, sem link.
+            $info = chamado_anexo_info($a['anexo'], $a['created']);
+            $itens[$grupos[$chave]]['arquivos'][] = array(
+                'removido' => !$info['existe'],
+                'expira' => $info['temporario'] && $info['expira_em'] ? date('d/m/Y', $info['expira_em']) : null,
+                'nome' => $a['anexo'],
+                'url' => base_url('upload/anexo/' . rawurlencode($a['anexo'])),
+                'tipo' => $this->tipo_arquivo(strtolower(pathinfo($a['anexo'], PATHINFO_EXTENSION))),
+            );
+        }
+        usort($itens, function ($a, $b) {
+            return strtotime($b['created']) - strtotime($a['created']);
+        });
+
+        $fotos = $this->chamados_model->get_fotos_usuarios(array_map(function ($item) {
+            return $item['responsavel_id'];
+        }, $itens));
+
+        $conversa = array();
+        foreach ($itens as $item) {
+            $nome = trim($item['first_name'] . ' ' . $item['last_name']);
+            $iniciais = mb_substr(trim((string) $item['first_name']), 0, 1, 'UTF-8') . mb_substr(trim((string) $item['last_name']), 0, 1, 'UTF-8');
+            $autor_id = (int) $item['responsavel_id'];
+            $dia = date('Y-m-d', strtotime($item['created']));
+            $conversa[] = array(
+                'autor' => $nome !== '' ? $nome : '—',
+                'iniciais' => $iniciais !== '' ? mb_strtoupper($iniciais, 'UTF-8') : '?',
+                'foto' => isset($fotos[$autor_id]) ? $fotos[$autor_id] : null,
+                'solicitante' => $autor_id === $dono_id,
+                'interno' => !empty($item['interno']),
+                'texto' => trim((string) $item['descricao']),
+                'dia' => $dia === date('Y-m-d') ? 'Hoje' : ($dia === date('Y-m-d', strtotime('-1 day')) ? 'Ontem' : date('d/m/Y', strtotime($dia))),
+                'hora' => date('H:i', strtotime($item['created'])),
+                'arquivos' => $item['arquivos'],
+            );
+        }
+        return $conversa;
+    }
+
+    private function tipo_arquivo($extensao) {
+        if (in_array($extensao, array('jpg', 'jpeg', 'png', 'gif', 'bmp'), true)) {
+            return 'imagem';
+        }
+        return in_array($extensao, array('mp4', 'webm', 'mov'), true) ? 'video' : 'arquivo';
     }
 
     private function get_total_esforco($tarefa) {
@@ -317,33 +499,59 @@ class Kanban extends Admin_Controller {
     }
 
     public function alterar_status_tarefa() {
-        $retorno = array();
-        
-        if(!isset($_POST['quadro']) || !isset($_POST['coluna']) || !isset($_POST['tarefa'])) {
-            exit(false);
+        if (!$this->ion_auth->logged_in() || !$this->ion_auth->has_permissao('kanban', 'index')) {
+            $this->responder_modal(true, 'Acesso não autorizado.');
         }
 
-        $tarefa = $this->kanban_model->get_tarefa($_POST['tarefa']);
-        if(!$tarefa || $tarefa->num_rows() == 0) {
-            exit(false);
+        $post = array(
+            'quadro' => (int) $this->input->post('quadro'),
+            'tarefa' => (int) $this->input->post('tarefa'),
+            'pos' => (int) $this->input->post('pos'),
+            'usuario' => (int) $this->input->post('usuario'),
+        );
+        $destino = (string) $this->input->post('coluna');
+
+        $quadro = $post['quadro'] > 0 ? $this->kanban_model->get_quadros($post['quadro']) : null;
+        $chamado = $this->kanban_model->get_chamado_modal($post['tarefa'], $this->session->userdata('empresa_id'));
+        $tarefa = $chamado ? $this->kanban_model->get_tarefa($post['tarefa']) : null;
+        if (!$quadro || $quadro->num_rows() == 0 || !$tarefa || $tarefa->num_rows() == 0) {
+            $this->responder_modal(true, 'Chamado não encontrado neste quadro.');
+        }
+        if (!$this->tem_acesso_unidade($chamado->unidade_id)) {
+            $this->responder_modal(true, 'Acesso não autorizado para chamados desta unidade!');
         }
 
-        // Validação de acesso à unidade da tarefa
-        if (!$this->tem_acesso_unidade($tarefa->row()->unidade_id)) {
-            $retorno['erro'] = true;
-            $retorno['data'] = "Acesso não autorizado para chamados desta unidade!";
-            exit(json_encode($retorno));
+        // Coluna opcional: só o status muda, porque o card não tem posição própria nela.
+        if (preg_match('/^s(\d+)$/', $destino, $partes)) {
+            $status_id = (int) $partes[1];
+            $opcionais = array_column($this->colunas_opcionais($this->kanban_model->get_colunas($post['quadro'])->result_array()), 'nome', 'status');
+            if (!isset($opcionais[$status_id])) {
+                $this->responder_modal(true, 'Coluna não encontrada.');
+            }
+            if ($status_id !== (int) $chamado->status_id) {
+                $manuais = array_column($this->chamados_model->get_status_n_obrigatorios(true)->result_array(), 'id');
+                if (!in_array($status_id, array_map('intval', $manuais), true)) {
+                    $this->responder_modal(true, 'O status "' . $opcionais[$status_id] . '" é definido pelo sistema e não pode ser escolhido à mão.');
+                }
+                $this->kanban_model->mover_para_status($post['tarefa'], $status_id);
+            }
+            $this->responder_modal(false, '');
         }
 
-        $quadro = $this->kanban_model->get_quadros($_POST['quadro']);
-        $coluna = $this->kanban_model->get_coluna($_POST['coluna']);
+        $coluna = $this->kanban_model->get_coluna((int) $destino);
+        if (!$coluna || $coluna->num_rows() == 0 || (int) $coluna->row()->quadro !== $post['quadro']) {
+            $this->responder_modal(true, 'Coluna não encontrada.');
+        }
+        $post['coluna'] = (int) $destino;
 
-        $this->kanban_model->reodenarTarefas($quadro, $coluna, $tarefa, $_POST);
+        // Card que estava numa coluna opcional guarda a coluna antiga: o status precisa mudar mesmo que ela seja a de destino.
+        $post['de_opcional'] = $coluna->row()->status && preg_match('/^s\d+$/', (string) $this->input->post('origem'));
+        $this->kanban_model->reodenarTarefas($quadro, $coluna, $tarefa, $post);
+        if ($post['de_opcional']) {
+            $this->kanban_model->garantir_tarefa_user($post['quadro'], $post['coluna'], $chamado);
+        }
 
-        $retorno['erro'] = false;
-        $retorno['data'] = $this->kanban_model->messages();
-
-        exit(json_encode($retorno));
+        $this->responder_modal(false, $this->kanban_model->messages());
     }
 	
     public function metricas()

@@ -18,7 +18,6 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
 
     <section class="content pb-3">
       <input type="hidden" id="base_url" value="<?php echo base_url() ?>">
-      <input type="hidden" id="acesso_interno" value="1">
 
       <div class="kanban-toolbar">
         <?php if (count($quadros) > 1) { ?>
@@ -34,12 +33,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
           <?php if ($this->ion_auth->has_permissao('chamados', 'create')) { ?>
             <a href="<?php echo base_url('chamados/create?quadro=' . (int) $quadros_sel) ?>" target="_blank" class="btn btn-primary btn-sm" title="Abrir um novo chamado neste quadro"><i class="fa fa-plus" aria-hidden="true"></i> Novo chamado</a>
           <?php } ?>
-          <?php if ($can_metricas) { ?>
-            <a href="<?= base_url('kanban/metricas') ?>" class="btn btn-default btn-sm"><i class="fa fa-line-chart" aria-hidden="true"></i> Métricas</a>
-          <?php } ?>
-          <?php if ($this->ion_auth->is_admin() || $this->ion_auth->has_permissao('kanban', 'index')) { ?>
-            <a href="<?= base_url('kanban/planejamento') ?>" class="btn btn-default btn-sm"><i class="fa fa-calendar" aria-hidden="true"></i> Planejamento da equipe</a>
-          <?php } ?>
+          <?php $this->load->view('admin/kanban/_atalhos', array('atual' => 'kanban')); ?>
         </div>
       </div>
 
@@ -55,12 +49,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
                     <?php echo form_dropdown($filtros['filtro_usuarios'][$quadros_sel]); ?>
                   </div>
                 <?php } ?>
-                <?php if (isset($filtros['filtro_colunas'][$quadros_sel])) { ?>
-                  <div class="form-group kanban-filter-multi">
-                    <?php echo lang('filtro_colunas', 'filtro_colunas-' . $quadros_sel); ?>
-                    <?php echo form_dropdown($filtros['filtro_colunas'][$quadros_sel]); ?>
-                  </div>
-                <?php } ?>
+                <?php $this->load->view('admin/kanban/_colunas', array('quadro_id' => $quadros_sel, 'opcoes' => $colunas_opcoes[$quadros_sel], 'selecionadas' => $colunas_sel[$quadros_sel])); ?>
                 <?php if (isset($filtros['filtro_unidades'][$quadros_sel])) { ?>
                   <div class="form-group kanban-filter-multi">
                     <?php echo lang('filtro_unidades', 'filtro_unidades-' . $quadros_sel); ?>
@@ -69,7 +58,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
                 <?php } ?>
                 <div class="form-group">
                   <button type="submit" class="btn btn-primary"><i class="fa fa-search"></i> Filtrar</button>
-                  <a href="<?php echo $board_url($quadros_sel); ?>" class="btn btn-default" title="Voltar para os meus chamados em todas as colunas">Limpar</a>
+                  <a href="<?php echo $board_url($quadros_sel); ?>" class="btn btn-default" title="Voltar para os meus chamados">Limpar</a>
                 </div>
               </div>
             <?php echo form_close(); ?>
@@ -171,117 +160,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
   </section>
 </div>
 
-<!-- Modal -->
-<div class="modal fade" id="detalhesTarefaModal" role="dialog">
-  <div class="modal-dialog modal-lg">
-    <div class="modal-content">
-      <div class="modal-header">
-        <button type="button" class="close" data-dismiss="modal">&times;</button>
-
-        <input type="hidden" name="apontamento_id" id="apontamento_id" value="">
-        <div class="left-myday">
-
-        </div>
-        <div class="informations-apontamento">
-            <div class="progress progress-lg active">
-                <div class="progress-bar progress-bar-success progress-bar-striped" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" style="width: 0%">
-                </div>
-            </div>
-            <div class="duration-clock pull-left">00:00:00</div>
-            <div class="inicio-apontamento pull-right" style="display:none;">Início <span class="inicio-apontamento-span"></span></div>
-        </div>
-
-        <div class="msgs_apont"></div>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" id="chamado_id" name="chamado_id" value="">
-        <input type="hidden" id="obs_apontamento" name="obs_apontamento" value="">
-        <div class="row">
-          <div class=" col-md-9">
-
-            <h3 class="modal-title"></h3>
-
-            <p class="criada_em"></p>
-
-            <hr>
-
-            <div class="btn-group">
-                <a class="btn btn-primary add_resp_dialogo" href="javascript:void(0);"><i class="fa fa-plus-circle" aria-hidden="true"></i> Diálogo</a>
-            </div>
-            &nbsp;
-            <div class="btn-group">
-                <a class="btn btn-primary add_resp_anexo" href="javascript:void(0);"><i class="fa fa-plus-circle" aria-hidden="true"></i> Anexo</a>
-            </div>
-            <div class="dialogo-anexo">
-
-            </div>
-
-            <hr>
-
-            <ul class="nav nav-tabs">
-              <li class="active"><a data-toggle="tab" href="#desc">Descrição</a></li>
-              <li><a data-toggle="tab" href="#anexo">Anexo</a></li>
-              <li><a data-toggle="tab" href="#hist">Histórico</a></li>
-            </ul>
-
-            <div class="tab-content">
-              <div id="desc" class="tab-pane fade in active">
-                <br><p></p>
-              </div>
-              <div id="anexo" class="tab-pane fade">
-                <br>
-                <ul class="timeline timeline-inverse timeline-anexo">
-
-                </ul>
-              </div>
-              <div id="hist" class="tab-pane fade">
-                <br>
-                <ul class="timeline timeline-inverse timeline-hist">
-
-                </ul>
-              </div>
-            </div>
-          </div>
-
-          <div class="col-md-3">
-            <div class="kanban-tarefa-info">
-              <h5><strong>Status</strong></h5>
-              <select name="status" id="status" class="form-control">
-
-              </select>
-
-              <h5><strong>Prioridade</strong></h5>
-              <select name="prioridade" id="prioridade" class="form-control">
-
-              </select>
-
-              <h5><strong>Previsão</strong></h5>
-              <p class="previsao"></p>
-
-              <h5><strong>Início</strong></h5>
-              <p class="inicio"></p>
-
-              <h5><strong>Finalização</strong></h5>
-              <p class="finalizacao"></p>
-
-              <h5><strong>Esforço</strong></h5>
-              <p class="esforco"></p>
-
-              <h5><strong>Projeto</strong></h5>
-              <p class="plano_acao"></p>
-            </div>
-          </div>
-
-        </div>
-
-        <div class="overlay" style="display:none;">
-          <i class="fa fa-refresh fa-spin"></i>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
+<?php $this->load->view('admin/kanban/_modal_chamado'); ?>
 
 <script>
   window.onload = function() {
@@ -339,7 +218,7 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
     padding: 8px 10px;
     border-top: 0;
     border-left: 3px solid #ccc;
-    cursor: grab;
+    cursor: pointer;
   }
   .content-wrapper.kanban .kanban-task-overdue {
     border-left-color: #8b0000;
@@ -380,8 +259,5 @@ $selected_user = ($current_board && isset($filtros['filtro_usuarios'][$quadros_s
   .kanban-task-meta {
     justify-content: space-between;
     margin-bottom: 2px;
-  }
-  .kanban-tarefa-info h5 {
-    margin-top: 14px;
   }
 </style>

@@ -8,6 +8,9 @@ defined('BASEPATH') OR exit('No direct script access allowed');
   </section>
 
   <section class="content pb-3">
+    <div style="margin-bottom: 10px;">
+      <?php $this->load->view('admin/kanban/_atalhos', array('atual' => 'metricas')); ?>
+    </div>
     
       <?php if($this->session->flashdata('message') != "") {echo $this->session->flashdata('message');} ?>
     <div class="box">

@@ -46,6 +46,9 @@ $weekdays = array(1 => 'Segunda', 2 => 'Terça', 3 => 'Quarta', 4 => 'Quinta', 5
     <?php echo $breadcrumb; ?>
   </section>
   <section class="content">
+    <div style="margin-bottom: 10px;">
+      <?php $this->load->view('admin/kanban/_atalhos', array('atual' => 'planejamento')); ?>
+    </div>
     <?php if (!empty($message)) { echo $message; } ?>
 
     <div class="box box-solid planning-filter">

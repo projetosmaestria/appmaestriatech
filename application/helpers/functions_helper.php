@@ -355,6 +355,7 @@ if ( ! function_exists('get_metodos'))
                 $method != 'mostrar_corrigidos' &&
                 $method != 'q' &&
                 $method != 'q_geral' &&
+                $method != 'salvar_colunas' &&
                 $method != 'get_professores' &&
                 $method != 'remover_dispositivo' &&
                 $method != 'get_unidades_livro' &&

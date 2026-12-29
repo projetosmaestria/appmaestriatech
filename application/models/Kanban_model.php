@@ -367,6 +367,121 @@ class Kanban_model extends CI_Model {
         return $res;
     }
 
+    // Colunas que o usuário escolheu ver no quadro. Antes da tabela existir, a escolha vale só na sessão.
+    public function get_colunas_usuario($user_id, $quadro_id)
+    {
+        if (!$this->db->table_exists('kanban_usuario_coluna')) {
+            $sessao = $this->session->userdata('kanban_colunas');
+            return isset($sessao[$quadro_id]) ? $sessao[$quadro_id] : array();
+        }
+
+        $linha = $this->db->select('colunas')
+            ->where('user_id', (int) $user_id)
+            ->where('quadro_id', (int) $quadro_id)
+            ->get('kanban_usuario_coluna')
+            ->row();
+        return $linha && $linha->colunas !== '' ? explode(',', $linha->colunas) : array();
+    }
+
+    public function salvar_colunas_usuario($user_id, $quadro_id, $colunas)
+    {
+        if (!$this->db->table_exists('kanban_usuario_coluna')) {
+            $sessao = $this->session->userdata('kanban_colunas');
+            $sessao = is_array($sessao) ? $sessao : array();
+            $sessao[$quadro_id] = $colunas;
+            $this->session->set_userdata('kanban_colunas', $sessao);
+            return;
+        }
+
+        $this->db->query(
+            'INSERT INTO kanban_usuario_coluna (user_id, quadro_id, colunas, updated_at) VALUES (?, ?, ?, ?) ' .
+            'ON DUPLICATE KEY UPDATE colunas = VALUES(colunas), updated_at = VALUES(updated_at)',
+            array((int) $user_id, (int) $quadro_id, implode(',', $colunas), date('Y-m-d H:i:s'))
+        );
+    }
+
+    // Cards de um status sem coluna no quadro. A ordem manual é das colunas do quadro; aqui vale a previsão.
+    public function get_tarefas_status($quadro, $status_id, $user = null, $unidade = array())
+    {
+        $this->db->select('t.*, c.titulo, c.status_id as status, c.created, c.data_prazo, CONCAT(u.first_name, " ", u.last_name) as resp, CONCAT(d.first_name, " ", d.last_name) as dono, CONCAT(dev.first_name, " ", dev.last_name) as dev, p.descricao as prioridade, un.unidade')
+            ->join('chamado c', 't.tarefa = c.id')
+            ->join('users u', 'c.responsavel_id = u.id')
+            ->join('users d', 'c.dono_id = d.id')
+            ->join('users dev', 'c.desenvolvedor_id = dev.id', 'left')
+            ->join('chamado_prioridade p', 'p.id = c.prioridade_id')
+            ->join('unidades un', 'un.id = c.unidade_id')
+            ->where('t.quadro', (int) $quadro)
+            ->where('c.status_id', (int) $status_id);
+
+        if ($user) {
+            $this->db->where('(c.responsavel_id = ' . (int) $user . ' OR c.desenvolvedor_id = ' . (int) $user . ')', null, false);
+        }
+        if ($unidade) {
+            $this->db->where_in('c.unidade_id', array_map('intval', $unidade));
+        }
+
+        return $this->db->order_by('c.data_prazo IS NULL', '', false)
+            ->order_by('c.data_prazo', 'asc')
+            ->order_by('c.id', 'asc')
+            ->get('kanban_tarefa t');
+    }
+
+    // Card solto numa coluna opcional: muda só o status, com o mesmo histórico e aviso das outras colunas.
+    public function mover_para_status($chamado_id, $status_id)
+    {
+        $this->db->update('chamado', array('status_id' => (int) $status_id), array('id' => (int) $chamado_id));
+
+        $this->load->model('chamado_notificacoes_model');
+        $this->chamado_notificacoes_model->registrar($chamado_id, 'status', 'Status do chamado alterado para ' . $this->chamado_notificacoes_model->nome_status($status_id) . '.');
+
+        $this->insert_tarefa_hist(array(
+            'tarefa' => (int) $chamado_id,
+            'responsavel' => $this->session->userdata('user_id'),
+            'status' => (int) $status_id,
+            'obs' => 'Status da tarefa atualizada.',
+            'created_at' => date('Y-m-d H:i:s'),
+        ));
+    }
+
+    /**
+     * Card vindo de uma coluna opcional pode não estar na ordem própria do responsável e do desenvolvedor e sumiria do
+     * quadro deles. Quem ainda não tem ordem na coluna fica de fora: ela é montada inteira ao abrir o quadro.
+     */
+    public function garantir_tarefa_user($quadro, $coluna, $chamado)
+    {
+        foreach (array_unique(array_filter(array((int) $chamado->responsavel_id, (int) $chamado->desenvolvedor_id))) as $user) {
+            $tem = $this->db->where(array('quadro' => $quadro, 'tarefa' => $chamado->id, 'user' => $user))->count_all_results('kanban_tarefa_user');
+            $total = $this->db->where(array('quadro' => $quadro, 'coluna' => $coluna, 'user' => $user))->count_all_results('kanban_tarefa_user');
+            if (!$tem && $total) {
+                $this->insert_tarefa_user(array(array('quadro' => $quadro, 'coluna' => $coluna, 'user' => $user, 'tarefa' => $chamado->id, 'ordem' => $total)));
+            }
+        }
+    }
+
+    // Chamado para o modal do Kanban, só da empresa informada (null quando não é dela).
+    public function get_chamado_modal($id, $empresa_id)
+    {
+        return $this->db->select('c.id, c.unidade_id, c.titulo, c.descricao, c.status_id, c.prioridade_id, c.dono_id, c.responsavel_id, c.desenvolvedor_id, c.created, c.data_prazo, c.data_inicio, c.data_finalizacao')
+            ->select('s.descricao as status, p.descricao as prioridade, n.descricao as nivel, un.unidade, pl.desc as projeto, pr.nome as produto, m.nome as modulo, mc.nome as categoria, cs.descricao as catalogo')
+            ->select('CONCAT_WS(" ", d.first_name, d.last_name) as dono, CONCAT_WS(" ", r.first_name, r.last_name) as responsavel, CONCAT_WS(" ", dev.first_name, dev.last_name) as desenvolvedor', false)
+            ->join('unidades un', 'un.id = c.unidade_id')
+            ->join('chamado_status s', 's.id = c.status_id', 'left')
+            ->join('chamado_prioridade p', 'p.id = c.prioridade_id', 'left')
+            ->join('nivel n', 'n.id = c.nivel_id', 'left')
+            ->join('plano_acao pl', 'pl.id = c.plano_acao', 'left')
+            ->join('produtos pr', 'pr.id = c.produto_id', 'left')
+            ->join('modulos m', 'm.id = c.modulo_id', 'left')
+            ->join('modulos_categoria mc', 'mc.id = c.categoria_id', 'left')
+            ->join('catalogo_servico cs', 'cs.id = c.catalogoservico_id', 'left')
+            ->join('users d', 'd.id = c.dono_id', 'left')
+            ->join('users r', 'r.id = c.responsavel_id', 'left')
+            ->join('users dev', 'dev.id = c.desenvolvedor_id', 'left')
+            ->where('c.id', (int) $id)
+            ->where('un.empresa_id', (int) $empresa_id)
+            ->get('chamado c')
+            ->row();
+    }
+
     public function get_tarefa_user($id, $user)
     {
         if($id == null)
@@ -613,7 +728,7 @@ class Kanban_model extends CI_Model {
     public function reodenarTarefas($quadro, $coluna, $tarefa, $post) {
         $posicao_item = (int)$post["pos"] * 10;
 
-        if($tarefa->row()->ordem != $posicao_item || $tarefa->row()->coluna != $post['coluna']) {
+        if($tarefa->row()->ordem != $posicao_item || $tarefa->row()->coluna != $post['coluna'] || !empty($post['de_opcional'])) {
             $itens_organizar = $this->get_tarefas($post['quadro'], $post['coluna']);
             $itens_organizar_users = $this->get_tarefas_user($post['quadro'], $post['coluna'], $post['usuario']);
             
@@ -627,7 +742,7 @@ class Kanban_model extends CI_Model {
                 $status_change = $coluna->row()->status;
                 if(@$post['status'])
                     $status_change = $post['status'];
-                if($status_change == 1 && $tarefa->row()->status_id == 10) {
+                if($status_change == 1 && $tarefa->row()->status_id == 10 && empty($post['de_opcional'])) {
                     $status_change = 10;
                 }
                 $this->db->update("chamado", ["status_id" => $status_change], ["id" => $post['tarefa']]);

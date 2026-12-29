@@ -50,7 +50,9 @@ class Habilitacoes_model extends CI_Model {
         if (!empty($filtros['q'])) {
             $digitos = preg_replace('/\D/', '', $filtros['q']);
             $this->db->group_start();
-            $this->db->like('u.unidade', $filtros['q']);
+            // A coluna do nome fantasia diferencia maiúsculas: a comparação é feita sem diferenciar.
+            $texto = $this->db->escape_like_str($filtros['q']);
+            $this->db->where("CONVERT(u.unidade USING utf8) LIKE '%" . $texto . "%' ESCAPE '!'", null, false);
             $this->db->or_like('u.razao_social', $filtros['q']);
             if ($digitos !== '') {
                 $digitos = $this->db->escape_like_str($digitos);

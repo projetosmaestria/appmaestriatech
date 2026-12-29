@@ -2038,9 +2038,32 @@ class Chamados extends Admin_Controller
 		$this->template->admin_render('admin/chamados/details', $this->data);
 	}
 
+	/**
+	 * Ações do chamado chamadas pelo modal do Kanban (AJAX com ?retorno_json=1): devolve o resultado e encerra, em vez
+	 * de redirecionar para o chamado. Nas telas comuns não faz nada. Vem na URL porque um envio acima do limite do PHP
+	 * chega sem $_POST.
+	 */
+	private function responder_json_modal($ok, $mensagem, $parcial = false)
+	{
+		if (! $this->input->is_ajax_request() || ! $this->input->get('retorno_json')) {
+			return;
+		}
+		// O aviso de sucesso guardado para a próxima tela não deve aparecer: o modal já mostrou.
+		unset($_SESSION['message']);
+		header('Content-Type: application/json; charset=utf-8');
+		exit(json_encode(array(
+			'erro' => ! $ok,
+			'parcial' => (bool) $parcial,
+			'data' => trim(html_entity_decode(strip_tags((string) $mensagem), ENT_QUOTES, 'UTF-8')),
+		)));
+	}
+
 	public function dialogo($id = NULL)
 	{
+		$id = (int) $id;
+		$ok = false;
 		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "dialogo")) {
+			$this->responder_json_modal(false, 'Você não tem permissão para responder o chamado.');
 			redirect('auth', 'refresh');
 		}
 		if (empty($id)) {
@@ -2059,7 +2082,8 @@ class Chamados extends Admin_Controller
 			'order_by' => array('c.id', 'desc')
 		))->row();
 
-		if ($chamado->empresa_id != $this->session->userdata('empresa_id')) {
+		if (! $chamado || $chamado->empresa_id != $this->session->userdata('empresa_id')) {
+			$this->responder_json_modal(false, 'Chamado não encontrado.');
 			redirect('chamados', 'refresh');
 		}
 
@@ -2081,6 +2105,7 @@ class Chamados extends Admin_Controller
 				$dialogo_create = $this->chamados_model->create_dialogo($dados);
 
 				if ($dialogo_create) {
+					$ok = true;
 					// SEMPRE PREPARA O EMAIL, MAS FILTRA DESTINATÁRIOS SE FOR INTERNO
 					$eh_interno = (@$_POST['interno']) ? $_POST['interno'] : 0;
 
@@ -2236,13 +2261,17 @@ class Chamados extends Admin_Controller
 			}
 		}
 
+		$this->responder_json_modal($ok, $ok ? 'Resposta enviada.' : (validation_errors() ? validation_errors() : 'Não foi possível enviar a resposta.'));
 		redirect('chamados/details/' . $id, 'refresh');
 	}
 
 	public function anexo($id = NULL)
 	{
 		$id = (int) $id;
+		$count_upload = 0;
+		$erros_upload = array();
 		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "anexo")) {
+			$this->responder_json_modal(false, 'Você não tem permissão para anexar arquivos ao chamado.');
 			redirect('auth', 'refresh');
 		}
 		if (! $id) {
@@ -2262,6 +2291,7 @@ class Chamados extends Admin_Controller
 		))->row();
 
 		if (! $chamado || $chamado->empresa_id != $this->session->userdata('empresa_id')) {
+			$this->responder_json_modal(false, 'Chamado não encontrado.');
 			redirect('chamados', 'refresh');
 		}
 
@@ -2270,6 +2300,7 @@ class Chamados extends Admin_Controller
 		$this->data['pagetitle'] = $this->page_title->show();
 
 		if ($this->input->method() === 'post' && empty($_FILES) && !empty($_SERVER['CONTENT_LENGTH'])) {
+			$this->responder_json_modal(false, 'O envio excedeu o limite máximo configurado no servidor (' . ini_get('post_max_size') . ').');
 			$this->session->set_flashdata('message', show_alert_error('O envio excedeu o limite máximo configurado no servidor (' . ini_get('post_max_size') . ').'));
 			redirect('chamados/details/' . $id, 'refresh');
 		}
@@ -2277,9 +2308,7 @@ class Chamados extends Admin_Controller
 		if (! empty($_FILES['anexo']['name']) && is_array($_FILES['anexo']['name'])) {
 			$this->load->library('upload', get_upload_config());
 
-			$count_upload = 0;
 			$upload_msgs = "";
-			$erros_upload = array();
 			// Interno: o solicitante não vê o anexo na conversa e o e-mail vai só para a equipe.
 			$eh_interno = $this->input->post('interno') && $this->pode_marcar_interno();
 			// Todos os arquivos do mesmo envio compartilham data/descrição: a conversa os agrupa em uma única mensagem.
@@ -2449,6 +2478,10 @@ class Chamados extends Admin_Controller
 			}
 		}
 
+		if ($count_upload > 0) {
+			$this->responder_json_modal(true, $erros_upload ? 'Alguns anexos não foram enviados: ' . implode('; ', $erros_upload) : 'Resposta enviada.', (bool) $erros_upload);
+		}
+		$this->responder_json_modal(false, 'Nenhum anexo foi enviado' . ($erros_upload ? ': ' . implode('; ', $erros_upload) : '.'));
 		redirect('chamados/details/' . $id, 'refresh');
 	}
 
@@ -3581,17 +3614,27 @@ class Chamados extends Admin_Controller
 	public function status()
 	{
 		if (! $this->ion_auth->logged_in() or ! $this->ion_auth->has_permissao("chamados", "status")) {
+			$this->responder_json_modal(false, 'Você não tem permissão para alterar o status do chamado.');
 			redirect('auth', 'refresh');
 		}
 
+		$_POST["chamado_id"] = (int) $this->input->post('chamado_id');
+		$_POST["status"] = (int) $this->input->post('status') ?: '';
+
 		$chamado = $this->chamados_model->get(array(
-			'select' => 'c.id, c.dono_id, u.email as email_dono, c.status_id, c.responsavel_id, c.interessados, u.first_name, u.last_name, us.email as email_resp, un.unidade as cliente',
+			'select' => 'c.id, c.dono_id, u.email as email_dono, c.status_id, c.responsavel_id, c.interessados, u.first_name, u.last_name, us.email as email_resp, un.unidade as cliente, un.empresa_id',
 			'join' => array(array('users u', 'u.id = c.dono_id', 'left'), array('users us', 'us.id = c.responsavel_id', 'left'), array('unidades un', 'un.id = c.unidade_id', 'inner')),
 			'where' => 'c.id = "' . $_POST["chamado_id"] . '"',
 			'order_by' => array('c.id', 'desc')
 		))->row();
 
+		if (! $chamado || $chamado->empresa_id != $this->session->userdata('empresa_id')) {
+			$this->responder_json_modal(false, 'Chamado não encontrado.');
+			redirect('chamados', 'refresh');
+		}
+
 		if ($_POST["status"] == 3 && !in_array((int) $chamado->status_id, $this->status_permite_fechar, true)) {
+			$this->responder_json_modal(false, 'Status "Em Avaliação" apenas permitido para chamados resolvidos.');
 			$this->session->set_flashdata('message', show_alert_error('Status "Em Avaliação" apenas permitido para chamados resolvidos.'));
 			redirect('chamados/details/' . $_POST["chamado_id"], 'refresh');
 		}
@@ -3604,6 +3647,7 @@ class Chamados extends Admin_Controller
 				'order_by' => array('c.id', 'desc')
 			));
 			if ($chamados_vinculados->num_rows() > 0) {
+				$this->responder_json_modal(false, 'O chamado somente poderá ser fechado se todos os chamados vinculados estiverem com status "Em avaliação" ou "Avaliado".');
 				$this->session->set_flashdata('message', show_alert_error('O chamado somente poderá ser fechado se todos os chamados vinculados estiverem com status "Em avaliação" ou "Avaliado".'));
 				redirect('chamados/details/' . $_POST["chamado_id"], 'refresh');
 			}
@@ -3770,7 +3814,9 @@ class Chamados extends Admin_Controller
 				$mail->Body = utf8_decode($msg_avaliacao);
 				$mail->send();
 			}
+			$this->responder_json_modal(true, 'Status alterado.');
 		} else {
+			$this->responder_json_modal(false, validation_errors());
 			$this->session->set_flashdata('message', show_alert_error(validation_errors()));
 		}
 		redirect('chamados/details/' . $_POST["chamado_id"], 'refresh');
